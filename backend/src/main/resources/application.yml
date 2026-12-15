@@ -1,0 +1,49 @@
+server:
+  port: ${PORT:8081}
+
+spring:
+  application:
+    name: fanfan-java-backend
+  datasource:
+    url: jdbc:mysql://${DB_HOST:127.0.0.1}:${DB_PORT:3306}/${DB_NAME:fanfan_java}?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false
+    username: ${DB_USERNAME:fanfan_app}
+    password: ${DB_PASSWORD:}
+    driver-class-name: ${DB_DRIVER:com.mysql.cj.jdbc.Driver}
+    hikari:
+      maximum-pool-size: ${DB_POOL_SIZE:4}
+      minimum-idle: 1
+      connection-timeout: 10000
+  sql:
+    init:
+      mode: ${DB_INIT_MODE:always}
+      schema-locations: classpath:schema.sql
+  jackson:
+    time-zone: Asia/Shanghai
+
+mybatis:
+  configuration:
+    map-underscore-to-camel-case: true
+  mapper-locations: classpath:mapper/*.xml
+  type-aliases-package: org.example.fanfan.pojo
+
+app:
+  jwt:
+    secret: ${JWT_SECRET:fanfan-local-java-dev-secret-2026-change-before-deploy}
+    expire-seconds: ${JWT_EXPIRE_SECONDS:604800}
+  llm:
+    base-url: ${DEEPSEEK_BASE:https://api.deepseek.com/v1}
+    api-key: ${DEEPSEEK_API_KEY:}
+    connect-timeout-seconds: 10
+    read-timeout-seconds: 95
+  amap:
+    base-url: https://restapi.amap.com/v3
+    api-key: ${AMAP_API_KEY:}
+    connect-timeout-seconds: 8
+    read-timeout-seconds: 20
+  submit:
+    daily-max: ${SUBMIT_DAILY_MAX:5}
+    per-minute: ${SUBMIT_PER_MINUTE:2}
+    max-images: ${SUBMIT_MAX_IMAGES:5}
+    max-image-chars: ${SUBMIT_MAX_IMAGE_CHARS:1500000}
+    admin-key: ${SUBMIT_ADMIN_KEY:}
+    export-max-bytes: 6291456

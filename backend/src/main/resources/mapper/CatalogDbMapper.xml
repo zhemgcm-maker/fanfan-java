@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+
+<mapper namespace="org.example.fanfan.mapper.CatalogDbMapper">
+
+    <select id="countDishes" resultType="int">
+        SELECT COUNT(*) FROM dishes
+    </select>
+
+    <select id="countShops" resultType="int">
+        SELECT COUNT(*) FROM shops
+    </select>
+
+    <select id="countMenuItems" resultType="int">
+        SELECT COUNT(*) FROM shop_menu_items
+    </select>
+
+    <insert id="insertDishes">
+        INSERT INTO dishes (
+            id, name, cat, role, cui, price, spicy,
+            tags_json, alg_json, description, hot
+        ) VALUES
+        <foreach collection="items" item="item" separator=",">
+            (
+                #{item.id}, #{item.name}, #{item.cat}, #{item.role},
+                #{item.cui}, #{item.price}, #{item.spicy},
+                #{item.tagsJson}, #{item.algJson}, #{item.description}, #{item.hot}
+            )
+        </foreach>
+    </insert>
+
+    <insert id="insertShops">
+        INSERT INTO shops (
+            id, name, city, place, campus, canteen, stall, floor,
+            cuisine, avg, scope, amap_id, confidence, source, collected_at
+        ) VALUES
+        <foreach collection="items" item="item" separator=",">
+            (
+                #{item.id}, #{item.name}, #{item.city}, #{item.place},
+                #{item.campus}, #{item.canteen}, #{item.stall}, #{item.floor},
+                #{item.cuisine}, #{item.avg}, #{item.scope}, #{item.amapId},
+                #{item.confidence}, #{item.source}, #{item.collectedAt}
+            )
+        </foreach>
+    </insert>
+
+    <insert id="insertMenuItems">
+        INSERT INTO shop_menu_items (
+            shop_id, dish_id, name, price, category
+        ) VALUES
+        <foreach collection="items" item="item" separator=",">
+            (
+                #{item.shopId}, #{item.dishId}, #{item.name},
+                #{item.price}, #{item.category}
+            )
+        </foreach>
+    </insert>
+
+    <select id="findAllDishes" resultType="DishDbRow">
+        SELECT id, name, cat, role, cui, price, spicy,
+               tags_json, alg_json, description, hot
+        FROM dishes
+        ORDER BY id
+    </select>
+
+    <select id="findAllShops" resultType="ShopDbRow">
+        SELECT id, name, city, place, campus, canteen, stall, floor,
+               cuisine, avg, scope, amap_id, confidence, source, collected_at
+        FROM shops
+        ORDER BY id
+    </select>
+
+    <select id="findAllMenuItems" resultType="ShopMenuDbRow">
+        SELECT id, shop_id, dish_id, name, price, category
+        FROM shop_menu_items
+        ORDER BY id
+    </select>
+</mapper>

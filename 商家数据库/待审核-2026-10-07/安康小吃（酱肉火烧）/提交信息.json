@@ -1,0 +1,25 @@
+{
+  "shop": "安康小吃（酱肉火烧）",
+  "where": "莲池区宜家花园附近",
+  "note": "",
+  "submittedAt": "2026-10-07T04:43:59.551Z",
+  "submittedBy": "（未登录）",
+  "images": [
+    {
+      "file": "01_IMG_20261005_124211.jpg",
+      "w": 1600,
+      "h": 1200,
+      "bytes": 263482
+    }
+  ],
+  "review": {
+    "city": "保定",
+    "campus": "华北电力大学（保定）",
+    "canteen": "",
+    "stall": "",
+    "cuisine": "",
+    "avg": null,
+    "reviewedBy": "",
+    "reviewedAt": ""
+  }
+}

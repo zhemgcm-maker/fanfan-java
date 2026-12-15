@@ -1,0 +1,80 @@
+name: fanfan-app
+
+services:
+  fanfan-mysql:
+    image: mysql:8.4
+    container_name: fanfan-mysql
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Shanghai
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: fanfan_java
+      MYSQL_USER: fanfan_app
+      MYSQL_PASSWORD: ${FANFAN_DB_PASSWORD}
+    volumes:
+      - /home/student/fanfan-mysql/data:/var/lib/mysql
+      - ./deploy/mysql/conf.d:/etc/mysql/conf.d:ro
+      - ./deploy/mysql/init:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "127.0.0.1:3308:3306"
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "mysql -h127.0.0.1 -uroot -p\"$$MYSQL_ROOT_PASSWORD\" -e 'SELECT 1' >/dev/null 2>&1"
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 40s
+    networks:
+      - fanfan-net
+
+  fanfan-backend:
+    image: fanfan-backend:1.0
+    build:
+      context: ./backend
+    container_name: fanfan-backend
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Shanghai
+      PORT: 8081
+      DB_HOST: fanfan-mysql
+      DB_PORT: 3306
+      DB_NAME: fanfan_java
+      DB_USERNAME: fanfan_app
+      DB_PASSWORD: ${FANFAN_DB_PASSWORD}
+      DB_DRIVER: com.mysql.cj.jdbc.Driver
+      DB_INIT_MODE: always
+      JWT_SECRET: ${FANFAN_JWT_SECRET}
+      JWT_EXPIRE_SECONDS: 604800
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      AMAP_API_KEY: ${AMAP_API_KEY:-}
+      SUBMIT_ADMIN_KEY: ${SUBMIT_ADMIN_KEY:-}
+      JAVA_TOOL_OPTIONS: -Xmx512m
+    ports:
+      - "8084:8081"
+    depends_on:
+      fanfan-mysql:
+        condition: service_healthy
+    networks:
+      - fanfan-net
+
+  fanfan-web:
+    image: fanfan-web:1.0
+    build:
+      context: ./frontend-vue
+    container_name: fanfan-web
+    restart: unless-stopped
+    ports:
+      - "8083:80"
+    depends_on:
+      fanfan-backend:
+        condition: service_started
+    networks:
+      - fanfan-net
+
+networks:
+  fanfan-net:
+    name: fanfan-net
+    driver: bridge

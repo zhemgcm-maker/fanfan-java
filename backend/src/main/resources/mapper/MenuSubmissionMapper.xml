@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+
+<mapper namespace="org.example.fanfan.mapper.MenuSubmissionMapper">
+
+    <resultMap id="menuSubmissionResultMap" type="MenuSubmissionRow">
+        <id property="id" column="id"/>
+        <result property="userId" column="user_id"/>
+        <result property="shopName" column="shop_name"/>
+        <result property="whereText" column="where_text"/>
+        <result property="note" column="note"/>
+        <result property="images" column="images"/>
+        <result property="status" column="status"/>
+        <result property="reviewNote" column="review_note"/>
+        <result property="createdAt" column="created_at"/>
+        <result property="reviewedAt" column="reviewed_at"/>
+        <result property="reviewedBy" column="reviewed_by"/>
+    </resultMap>
+
+    <select id="findById" resultMap="menuSubmissionResultMap">
+        SELECT id, user_id, shop_name, where_text, note, images,
+               status, review_note, created_at, reviewed_at, reviewed_by
+        FROM menu_submissions
+        WHERE id = #{id}
+    </select>
+
+    <insert id="insertSubmission" parameterType="MenuSubmissionRow">
+        INSERT INTO menu_submissions (
+            id, user_id, shop_name, where_text, note, images,
+            status, created_at
+        ) VALUES (
+            #{id}, #{userId}, #{shopName}, #{whereText}, #{note}, #{images},
+            'pending', #{createdAt}
+        )
+    </insert>
+
+    <select id="countBetween" resultType="int">
+        SELECT COUNT(*)
+        FROM menu_submissions
+        WHERE user_id = #{userId}
+          AND created_at &gt;= #{from}
+          AND created_at &lt; #{to}
+    </select>
+
+    <select id="listMine" resultMap="menuSubmissionResultMap">
+        SELECT id, shop_name, status, review_note, created_at
+        FROM menu_submissions
+        WHERE user_id = #{userId}
+        ORDER BY created_at DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="listByStatus" resultMap="menuSubmissionResultMap">
+        SELECT id, user_id, shop_name, where_text, note, images,
+               status, review_note, created_at, reviewed_at, reviewed_by
+        FROM menu_submissions
+        WHERE status = #{status}
+        ORDER BY created_at ASC
+        LIMIT #{limit}
+    </select>
+
+    <update id="updateReview">
+        UPDATE menu_submissions
+        SET status = #{status},
+            reviewed_at = #{reviewedAt},
+            review_note = #{reviewNote},
+            reviewed_by = 'admin'
+        WHERE id = #{id}
+    </update>
+</mapper>

@@ -1,0 +1,29 @@
+# 环境变量和密钥
+.env
+**/.env
+*.pem
+*.key
+
+# IDE
+.idea/
+.vscode/
+
+# 前后端构建产物
+frontend-vue/node_modules/
+frontend-vue/dist/
+backend/target/
+backend/data/
+**/node_modules/
+**/target/
+**/dist/
+
+# MySQL 运行和备份数据
+mysql-only/data/
+data/
+*.sql.gz
+*.backup
+*.backup.gz
+
+# 临时文件
+*.log
+*.tmp

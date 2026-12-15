@@ -1,0 +1,451 @@
+{
+  "shop": "安康小吃（酱肉火烧）",
+  "city": "保定",
+  "cuisine": "小吃",
+  "avg": 10,
+  "items": [
+    {
+      "name": "马肉火烧",
+      "price": 8,
+      "cat": "火烧",
+      "nameY": 741,
+      "priceY": 753,
+      "priceVerified": true
+    },
+    {
+      "name": "酱肉火烧",
+      "price": 6,
+      "cat": "火烧",
+      "nameY": 805,
+      "priceY": 803,
+      "priceVerified": true
+    },
+    {
+      "name": "焖子加肉火烧",
+      "price": 5,
+      "cat": "火烧",
+      "nameY": 858,
+      "priceY": 855,
+      "priceVerified": true
+    },
+    {
+      "name": "焖子火烧",
+      "price": 3,
+      "cat": "火烧",
+      "nameY": 912,
+      "priceY": 907,
+      "priceVerified": true
+    },
+    {
+      "name": "猪头肉火烧",
+      "price": 6,
+      "cat": "火烧",
+      "nameY": 967,
+      "priceY": 960,
+      "priceVerified": true
+    },
+    {
+      "name": "香肠火烧",
+      "price": 4,
+      "cat": "火烧",
+      "nameY": 1022,
+      "priceY": 1014,
+      "priceVerified": true
+    },
+    {
+      "name": "土豆丝火烧",
+      "price": 3,
+      "cat": "火烧",
+      "nameY": 1079,
+      "priceY": 1069,
+      "priceVerified": true
+    },
+    {
+      "name": "鸡蛋加肠火烧",
+      "price": 5,
+      "cat": "火烧",
+      "nameY": 1136,
+      "priceY": 1125,
+      "priceVerified": true
+    },
+    {
+      "name": "卤蛋火烧",
+      "price": 3,
+      "cat": "火烧",
+      "nameY": 1195,
+      "priceY": 1182,
+      "priceVerified": true
+    },
+    {
+      "name": "丸子火烧",
+      "price": 3,
+      "cat": "火烧",
+      "nameY": 1256,
+      "priceY": 1240,
+      "priceVerified": true
+    },
+    {
+      "name": "豆皮火烧",
+      "price": 3,
+      "cat": "火烧",
+      "nameY": 1318,
+      "priceY": 1298,
+      "priceVerified": true
+    },
+    {
+      "name": "豆腐火烧",
+      "price": 3,
+      "cat": "火烧",
+      "nameY": 1380,
+      "priceY": 1298,
+      "priceVerified": true
+    },
+    {
+      "name": "特色刀削面",
+      "price": 10,
+      "cat": "面",
+      "nameY": 750,
+      "priceY": 748,
+      "priceVerified": true
+    },
+    {
+      "name": "板面（宽）",
+      "price": 10,
+      "cat": "面",
+      "nameY": 803,
+      "priceY": 803,
+      "priceVerified": true,
+      "priceNeedsReviewFrom": 10,
+      "priceReviewReason": "这一行的价格被多道菜指到（y=27），需要人工核对",
+      "pricePage": "01_IMG_20261005_124211",
+      "priceFrom": "OCR 原文：板面宽 / 细大 10 元小 9 元"
+    },
+    {
+      "name": "板面（细）",
+      "price": 10,
+      "cat": "面",
+      "nameY": 803,
+      "priceY": 803,
+      "priceVerified": true,
+      "priceNeedsReviewFrom": 10,
+      "priceReviewReason": "这一行的价格被多道菜指到（y=27），需要人工核对",
+      "pricePage": "01_IMG_20261005_124211",
+      "priceFrom": "OCR 原文：板面宽 / 细大 10 元小 9 元"
+    },
+    {
+      "name": "西红柿鸡蛋面（大份）",
+      "price": 10,
+      "cat": "面",
+      "nameY": 861,
+      "priceY": 861,
+      "priceVerified": true,
+      "priceNeedsReviewFrom": 10,
+      "priceReviewReason": "这一行的价格被多道菜指到（y=28），需要人工核对",
+      "pricePage": "01_IMG_20261005_124211",
+      "priceFrom": "OCR 原文：西红柿鸡蛋面大 10 元小 9 元"
+    },
+    {
+      "name": "西红柿鸡蛋面（小份）",
+      "price": 9,
+      "cat": "面",
+      "nameY": 861,
+      "priceY": 861,
+      "priceVerified": true,
+      "priceNeedsReviewFrom": 9,
+      "priceReviewReason": "这一行的价格被多道菜指到（y=28），需要人工核对",
+      "pricePage": "01_IMG_20261005_124211",
+      "priceFrom": "OCR 原文：西红柿鸡蛋面大 10 元小 9 元"
+    },
+    {
+      "name": "炸酱面（大份）",
+      "price": 10,
+      "cat": "面",
+      "nameY": 914,
+      "priceY": 914,
+      "priceVerified": true,
+      "priceNeedsReviewFrom": 10,
+      "priceReviewReason": "这一行的价格被多道菜指到（y=29），需要人工核对",
+      "pricePage": "01_IMG_20261005_124211",
+      "priceFrom": "OCR 原文：炸酱面大 10 元小 9 元"
+    },
+    {
+      "name": "炸酱面（小份）",
+      "price": 9,
+      "cat": "面",
+      "nameY": 914,
+      "priceY": 914,
+      "priceVerified": true,
+      "priceNeedsReviewFrom": 9,
+      "priceReviewReason": "这一行的价格被多道菜指到（y=29），需要人工核对",
+      "pricePage": "01_IMG_20261005_124211",
+      "priceFrom": "OCR 原文：炸酱面大 10 元小 9 元"
+    },
+    {
+      "name": "尖椒肉丝面（大份）",
+      "price": 10,
+      "cat": "面",
+      "nameY": 969,
+      "priceY": 969,
+      "priceVerified": true,
+      "priceNeedsReviewFrom": 10,
+      "priceReviewReason": "这一行的价格被多道菜指到（y=30），需要人工核对",
+      "pricePage": "01_IMG_20261005_124211",
+      "priceFrom": "OCR 原文：尖椒肉丝面大 10 元小 9 元"
+    },
+    {
+      "name": "尖椒肉丝面（小份）",
+      "price": 9,
+      "cat": "面",
+      "nameY": 969,
+      "priceY": 969,
+      "priceVerified": true,
+      "priceNeedsReviewFrom": 9,
+      "priceReviewReason": "这一行的价格被多道菜指到（y=30），需要人工核对",
+      "pricePage": "01_IMG_20261005_124211",
+      "priceFrom": "OCR 原文：尖椒肉丝面大 10 元小 9 元"
+    },
+    {
+      "name": "酸辣汤",
+      "price": 4,
+      "cat": "汤",
+      "nameY": 742,
+      "priceY": 742,
+      "priceVerified": true
+    },
+    {
+      "name": "鸡蛋汤",
+      "price": 3,
+      "cat": "汤",
+      "nameY": 815,
+      "priceY": 812,
+      "priceVerified": true
+    },
+    {
+      "name": "鸡蛋豆腐汤",
+      "price": 4,
+      "cat": "汤",
+      "nameY": 890,
+      "priceY": 890,
+      "priceVerified": true
+    },
+    {
+      "name": "馄饨",
+      "price": 6,
+      "cat": "馄饨",
+      "nameY": 967,
+      "priceY": 967,
+      "priceVerified": true
+    },
+    {
+      "name": "方便面",
+      "price": 5,
+      "cat": "面",
+      "nameY": 1027,
+      "priceY": 1015,
+      "priceVerified": true
+    },
+    {
+      "name": "紫菜蛋花汤",
+      "price": 3,
+      "cat": "汤",
+      "nameY": 1045,
+      "priceY": 1045,
+      "priceVerified": true
+    },
+    {
+      "name": "凉皮",
+      "price": 12,
+      "cat": "小吃",
+      "nameY": 1086,
+      "priceY": 1086,
+      "priceVerified": true
+    },
+    {
+      "name": "凉面（大份）",
+      "price": 10,
+      "cat": "面",
+      "nameY": 1145,
+      "priceY": 1145,
+      "priceVerified": true,
+      "priceNeedsReviewFrom": 10,
+      "priceReviewReason": "这一行的价格被多道菜指到（y=45），需要人工核对",
+      "pricePage": "01_IMG_20261005_124211",
+      "priceFrom": "OCR 原文：凉面大 10 元小 9 元手工肉水饺 15 元"
+    },
+    {
+      "name": "凉面（小份）",
+      "price": 9,
+      "cat": "面",
+      "nameY": 1145,
+      "priceY": 1145,
+      "priceVerified": true,
+      "priceNeedsReviewFrom": 9,
+      "priceReviewReason": "这一行的价格被多道菜指到（y=45），需要人工核对",
+      "pricePage": "01_IMG_20261005_124211",
+      "priceFrom": "OCR 原文：凉面大 10 元小 9 元手工肉水饺 15 元"
+    },
+    {
+      "name": "手工肉水饺",
+      "price": 15,
+      "cat": "饺子",
+      "nameY": 1145,
+      "priceY": 1145,
+      "priceVerified": true,
+      "priceNeedsReviewFrom": 15,
+      "priceReviewReason": "这一行的价格被多道菜指到（y=45），需要人工核对",
+      "pricePage": "01_IMG_20261005_124211",
+      "priceFrom": "OCR 原文：凉面大 10 元小 9 元手工肉水饺 15 元"
+    },
+    {
+      "name": "鸡蛋炒面",
+      "price": 10,
+      "cat": "面",
+      "nameY": 1205,
+      "priceY": 1185,
+      "priceVerified": true
+    },
+    {
+      "name": "西红柿鸡蛋炒面",
+      "price": 12,
+      "cat": "面",
+      "nameY": 1270,
+      "priceY": 1304,
+      "priceVerified": true
+    },
+    {
+      "name": "手工素水饺",
+      "price": 2,
+      "cat": "饺子",
+      "nameY": 1206,
+      "priceY": 1206,
+      "priceVerified": true
+    },
+    {
+      "name": "玉米粥",
+      "price": 0,
+      "cat": "粥",
+      "nameY": 1428,
+      "priceY": 1428,
+      "priceNote": "原文写「全天免费」，按 ¥0 记"
+    }
+  ],
+  "uncertain": [
+    {
+      "name": "豆腐火烧",
+      "reason": "未找到对应价格行"
+    },
+    {
+      "name": "凉皮",
+      "reason": "未找到对应价格行"
+    },
+    {
+      "name": "玉米粥",
+      "reason": "标注全天免费，无价格"
+    },
+    {
+      "name": "鸡灼讲",
+      "reason": "OCR文字疑似错别字，价格0元存疑，无法确定菜名"
+    },
+    {
+      "name": "肉丝灼",
+      "reason": "OCR文字疑似错别字，价格2元存疑，无法确定菜名"
+    },
+    {
+      "name": "把子肉",
+      "reason": "未找到对应价格行"
+    },
+    {
+      "name": "鸡腿",
+      "reason": "未找到对应价格行"
+    },
+    {
+      "name": "花干",
+      "reason": "未找到对应价格行"
+    },
+    {
+      "name": "丸子",
+      "reason": "未找到对应价格行"
+    },
+    {
+      "name": "豆干",
+      "reason": "OCR文字不完整，价格无法确定"
+    },
+    {
+      "name": "板面（宽）",
+      "reason": "这一行的价格被多道菜指到（y=27），需要人工核对",
+      "modelSuggestedPrice": 10
+    },
+    {
+      "name": "板面（细）",
+      "reason": "这一行的价格被多道菜指到（y=27），需要人工核对",
+      "modelSuggestedPrice": 10
+    },
+    {
+      "name": "西红柿鸡蛋面（大份）",
+      "reason": "这一行的价格被多道菜指到（y=28），需要人工核对",
+      "modelSuggestedPrice": 10
+    },
+    {
+      "name": "西红柿鸡蛋面（小份）",
+      "reason": "这一行的价格被多道菜指到（y=28），需要人工核对",
+      "modelSuggestedPrice": 9
+    },
+    {
+      "name": "炸酱面（大份）",
+      "reason": "这一行的价格被多道菜指到（y=29），需要人工核对",
+      "modelSuggestedPrice": 10
+    },
+    {
+      "name": "炸酱面（小份）",
+      "reason": "这一行的价格被多道菜指到（y=29），需要人工核对",
+      "modelSuggestedPrice": 9
+    },
+    {
+      "name": "尖椒肉丝面（大份）",
+      "reason": "这一行的价格被多道菜指到（y=30），需要人工核对",
+      "modelSuggestedPrice": 10
+    },
+    {
+      "name": "尖椒肉丝面（小份）",
+      "reason": "这一行的价格被多道菜指到（y=30），需要人工核对",
+      "modelSuggestedPrice": 9
+    },
+    {
+      "name": "凉皮",
+      "reason": "价格需要人工核对",
+      "modelSuggestedPrice": null
+    },
+    {
+      "name": "凉面（大份）",
+      "reason": "这一行的价格被多道菜指到（y=45），需要人工核对",
+      "modelSuggestedPrice": 10
+    },
+    {
+      "name": "凉面（小份）",
+      "reason": "这一行的价格被多道菜指到（y=45），需要人工核对",
+      "modelSuggestedPrice": 9
+    },
+    {
+      "name": "手工肉水饺",
+      "reason": "这一行的价格被多道菜指到（y=45），需要人工核对",
+      "modelSuggestedPrice": 15
+    },
+    {
+      "name": "玉米粥",
+      "reason": "它指的那一行里没有这个价格",
+      "modelSuggestedPrice": null
+    }
+  ],
+  "note": "部分菜品价格因OCR分栏错位无法准确对应，已列入uncertain；免费项目未计入价格。",
+  "image": "01_IMG_20261005_124211.jpg",
+  "ocrChars": 933,
+  "source": "自己拍菜单",
+  "collectedAt": "2026-10-07",
+  "priceCheck": {
+    "verified": 21,
+    "dropped": 11
+  },
+  "images": [
+    "01_IMG_20261005_124211.jpg"
+  ]
+}

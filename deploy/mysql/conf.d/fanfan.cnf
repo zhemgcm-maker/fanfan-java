@@ -1,0 +1,15 @@
+[mysqld]
+character-set-server = utf8mb4
+collation-server = utf8mb4_0900_ai_ci
+default-time-zone = '+08:00'
+max_allowed_packet = 64M
+innodb_buffer_pool_size = 256M
+innodb_redo_log_capacity = 256M
+
+[mysql]
+default-character-set = utf8mb4
+max_allowed_packet = 256M
+
+[mysqldump]
+default-character-set = utf8mb4
+max_allowed_packet = 256M

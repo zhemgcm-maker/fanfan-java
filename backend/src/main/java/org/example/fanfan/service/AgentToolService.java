@@ -1,0 +1,1473 @@
+package org.example.fanfan.service;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+import org.example.fanfan.pojo.AgentRequest;
+import org.example.fanfan.pojo.LoginUser;
+import org.example.fanfan.service.CatalogService.DishItem;
+import org.example.fanfan.service.CatalogService.MenuEntry;
+import org.example.fanfan.service.CatalogService.ShopItem;
+import org.springframework.stereotype.Service;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+
+@Service
+public class AgentToolService {
+
+    private final CatalogService catalogService;
+    private final UserDataService userDataService;
+    private final AmapAgentService amapAgentService;
+    private final ObjectMapper objectMapper;
+
+    public AgentToolService(
+            CatalogService catalogService,
+            UserDataService userDataService,
+            AmapAgentService amapAgentService,
+            ObjectMapper objectMapper
+    ) {
+        this.catalogService = catalogService;
+        this.userDataService = userDataService;
+        this.amapAgentService = amapAgentService;
+        this.objectMapper = objectMapper;
+    }
+
+    public AgentContext newContext(LoginUser user, AgentRequest request) {
+        JsonNode profile = userDataService.getProfile(user.id());
+        ObjectNode profileNode = profile != null && profile.isObject()
+                ? profile.deepCopy()
+                : objectMapper.createObjectNode();
+        return new AgentContext(user, request, profileNode);
+    }
+
+    public ArrayNode tools() {
+        ArrayNode tools = objectMapper.createArrayNode();
+        tools.add(function(
+                "search_dishes",
+                "在本地菜品库检索菜品，返回真实 dish_id。",
+                objectSchema(
+                        Map.of(
+                                "query", stringProperty("菜名、菜系、食材或做法"),
+                                "tags", arrayProperty("口味标签"),
+                                "cat", enumProperty(List.of("rice", "noodle", "other")),
+                                "price_min", numberProperty("单菜最低价"),
+                                "price_max", numberProperty("单菜最高价"),
+                                "limit", numberProperty("返回条数")
+                        ),
+                        List.of("query")
+                )
+        ));
+        tools.add(function(
+                "get_dish",
+                "按 dish_id 查询一道菜。",
+                objectSchema(
+                        Map.of("dish_id", stringProperty("菜品 ID")),
+                        List.of("dish_id")
+                )
+        ));
+        tools.add(function(
+                "filter_dishes",
+                "按忌口、辣度和预算过滤菜品。",
+                objectSchema(
+                        Map.of("dish_ids", arrayProperty("待检查菜品 ID")),
+                        List.of("dish_ids")
+                )
+        ));
+        tools.add(function(
+                "rank_dishes",
+                "对候选菜品进行本地多维评分排序。",
+                objectSchema(
+                        Map.of(
+                                "dish_ids", arrayProperty("候选菜品 ID"),
+                                "shop_id", stringProperty("可选店铺 ID")
+                        ),
+                        List.of("dish_ids")
+                )
+        ));
+        tools.add(function(
+                "get_profile",
+                "读取当前用户忌口、口味、评价和记忆。",
+                objectSchema(Map.of(), List.of())
+        ));
+        tools.add(function(
+                "remember",
+                "保存一条用户长期偏好或习惯。",
+                objectSchema(
+                        Map.of(
+                                "kind", stringProperty("preference/allergy/habit/event"),
+                                "text", stringProperty("第一人称偏好"),
+                                "evidence", stringProperty("依据")
+                        ),
+                        List.of("kind", "text")
+                )
+        ));
+        tools.add(function(
+                "search_shops",
+                "按关键词检索真实店铺。",
+                objectSchema(
+                        Map.of(
+                                "keyword", stringProperty("搜索关键词"),
+                                "limit", numberProperty("返回条数")
+                        ),
+                        List.of("keyword")
+                )
+        ));
+        tools.add(function(
+                "get_nearby",
+                "返回当前区域内可配餐的店铺。",
+                objectSchema(
+                        Map.of("limit", numberProperty("返回条数")),
+                        List.of()
+                )
+        ));
+        tools.add(function(
+                "get_shop_menu",
+                "查询一家或多家店铺的采集菜单。",
+                objectSchema(
+                        Map.of(
+                                "shop_id", stringProperty("单店 ID"),
+                                "shop_ids", arrayProperty("多店 ID")
+                        ),
+                        List.of()
+                )
+        ));
+        tools.add(function(
+                "list_shops_for_dish",
+                "查询能做指定菜品的店铺。",
+                objectSchema(
+                        Map.of(
+                                "dish_id", stringProperty("菜品 ID"),
+                                "limit", numberProperty("返回条数")
+                        ),
+                        List.of("dish_id")
+                )
+        ));
+        tools.add(function(
+                "build_combo",
+                "在指定店铺内围绕一道主菜补齐一桌。",
+                objectSchema(
+                        Map.of(
+                                "shop_id", stringProperty("店铺 ID"),
+                                "anchor_dish_id", stringProperty("主菜 ID")
+                        ),
+                        List.of("shop_id", "anchor_dish_id")
+                )
+        ));
+        tools.add(function(
+                "finalize",
+                "提交最终一桌菜，店和菜必须是此前真实查询结果。",
+                objectSchema(
+                        Map.of(
+                                "shop_id", stringProperty("店铺 ID"),
+                                "anchor_dish_id", stringProperty("锚定主菜 ID"),
+                                "dishes", arrayProperty("整桌菜品，每项包含 dish_id 和 role"),
+                                "reason", stringProperty("推荐理由")
+                        ),
+                        List.of("shop_id", "dishes", "reason")
+                )
+        ));
+        return tools;
+    }
+
+    public Map<String, Object> execute(
+            String name,
+            JsonNode args,
+            AgentContext context
+    ) {
+        return switch (name == null ? "" : name) {
+            case "search_dishes" -> searchDishes(args, context);
+            case "get_dish" -> getDish(args, context);
+            case "filter_dishes" -> filterDishes(args, context);
+            case "rank_dishes" -> rankDishes(args, context);
+            case "get_profile" -> getProfile(context);
+            case "remember" -> remember(args, context);
+            case "search_shops" -> searchShops(args, context);
+            case "get_nearby" -> nearby(args, context);
+            case "get_shop_menu" -> shopMenu(args, context);
+            case "list_shops_for_dish" -> shopsForDish(args, context);
+            case "build_combo" -> buildComboTool(args, context);
+            case "finalize" -> finalizePlan(args, context);
+            default -> Map.of("error", "没有这个工具：" + name);
+        };
+    }
+
+    public Map<String, Object> fallback(AgentContext context) {
+        if (!"campus".equals(context.request.getPlace())) {
+            return externalFallback(context);
+        }
+        return topRankedPlan(context, "本地算法配桌成功");
+    }
+
+    /**
+     * 按综合评分生成饭桌排行榜。
+     * 同一家店只保留分数最高的一桌，并保证当前主推方案出现在结果中。
+     */
+    public List<Map<String, Object>> ranking(
+            AgentContext context,
+            Map<String, Object> selectedPlan
+    ) {
+        Map<String, ScoredPlan> bestByShop = new LinkedHashMap<>();
+
+        if ("campus".equals(context.request.getPlace())) {
+            List<DishItem> candidates = rankedCandidates(
+                    catalogService.searchDishes(
+                            context.request.getCravingText(),
+                            context.request.getCravingTags(),
+                            context.request.getCategory(),
+                            null,
+                            context.request.getBudgetPerPerson(),
+                            context.request.getAvoidDishIds(),
+                            40
+                    ),
+                    context
+            ).stream()
+                    .map(RankedDish::dish)
+                    .limit(10)
+                    .toList();
+
+            for (DishItem dish : candidates) {
+                List<ShopItem> shops = catalogService.shopsForDish(
+                        dish.id(),
+                        context.request.getSchool(),
+                        8
+                );
+                for (ShopItem shop : shops) {
+                    if (context.request.getAvoidShopIds().contains(shop.id())) {
+                        continue;
+                    }
+                    Map<String, Object> combo = buildCombo(shop, dish, context);
+                    if (!Boolean.TRUE.equals(combo.get("ok"))) {
+                        continue;
+                    }
+                    Map<String, Object> plan = castMap(combo.get("plan"));
+                    plan.put("anchorDishId", dish.id());
+                    keepBestPlan(bestByShop, plan, shop, context, false);
+                }
+            }
+        } else {
+            for (Map<String, Object> shop : context.externalShops.values()) {
+                int tried = 0;
+                for (Map<String, Object> menuNode : castList(shop.get("menu"))) {
+                    if (tried >= 12) {
+                        break;
+                    }
+                    DishItem anchor = catalogService.dish(
+                            String.valueOf(menuNode.get("id"))
+                    );
+                    if (anchor == null || filterReason(anchor, context).isBlocked()) {
+                        continue;
+                    }
+                    tried++;
+                    Map<String, Object> combo = buildExternalCombo(shop, anchor, context);
+                    if (!Boolean.TRUE.equals(combo.get("ok"))) {
+                        continue;
+                    }
+                    Map<String, Object> plan = castMap(combo.get("plan"));
+                    keepBestPlan(bestByShop, plan, shop, context, false);
+                }
+            }
+        }
+
+        if (selectedPlan != null) {
+            Map<String, Object> selected = castMap(selectedPlan.get("shop"));
+            String shopId = String.valueOf(selected.get("id"));
+            if (selected.get("id") != null) {
+                keepBestPlan(bestByShop, selectedPlan, selected, context, true);
+            }
+        }
+
+        List<ScoredPlan> ranked = bestByShop.values().stream()
+                .sorted(Comparator
+                        .comparingDouble(ScoredPlan::score)
+                        .reversed()
+                        .thenComparing(plan -> String.valueOf(
+                                plan.plan().getOrDefault("anchorDishId", "")
+                        )))
+                .limit(12)
+                .toList();
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (int index = 0; index < ranked.size(); index++) {
+            Map<String, Object> item = rankingItem(ranked.get(index));
+            item.put("rank", index + 1);
+            result.add(item);
+        }
+        return result;
+    }
+
+    private void keepBestPlan(
+            Map<String, ScoredPlan> bestByShop,
+            Map<String, Object> plan,
+            Object shop,
+            AgentContext context,
+            boolean selected
+    ) {
+        Map<String, Object> shopMap = castMap(plan.get("shop"));
+        String shopId = String.valueOf(shopMap.get("id"));
+        if (shopId == null || "null".equals(shopId) || shopId.isBlank()) {
+            return;
+        }
+        DishItem anchor = catalogService.dish(
+                String.valueOf(plan.getOrDefault("anchorDishId", ""))
+        );
+        if (anchor == null) {
+            return;
+        }
+        ScoredPlan scored = scorePlan(plan, shop, anchor, context, selected);
+        ScoredPlan previous = bestByShop.get(shopId);
+        if (selected || previous == null || scored.score() > previous.score()) {
+            bestByShop.put(shopId, scored);
+        }
+    }
+
+    private ScoredPlan scorePlan(
+            Map<String, Object> plan,
+            Object shop,
+            DishItem anchor,
+            AgentContext context,
+            boolean selected
+    ) {
+        double cap = tableCap(context.request);
+        double floor = Math.round(cap / 2.0);
+        double total = number(plan.get("total"));
+        double budgetScore;
+        if (total >= floor && total <= cap) {
+            double fill = cap > floor ? (total - floor) / (cap - floor) : 1.0;
+            budgetScore = 20.0 + 10.0 * fill;
+        } else if (total < floor) {
+            budgetScore = Math.max(0.0, 14.0 - (floor - total) * 0.8);
+        } else {
+            budgetScore = Math.max(0.0, 20.0 - (total - cap));
+        }
+
+        double mainScore = mainDishScore(anchor, context);
+        double balanceScore = comboBalanceScore(castList(plan.get("items")));
+        double shopScore = shopScore(shop, context);
+        double score = round(mainScore + budgetScore + balanceScore + shopScore);
+
+        List<Map<String, Object>> breakdown = new ArrayList<>();
+        breakdown.add(component("主菜契合", mainScore, 30));
+        breakdown.add(component("预算契合", budgetScore, 30));
+        breakdown.add(component("搭配完整", balanceScore, 20));
+        breakdown.add(component("店铺靠谱", shopScore, 20));
+
+        List<String> reasons = new ArrayList<>();
+        reasons.add(mainScore >= 18 ? "主菜契合今日想吃" : "主菜来自你的候选池");
+        reasons.add(budgetScore >= 20 ? "整桌预算落在目标区间" : "预算还有优化空间");
+        reasons.add(balanceScore >= 14 ? "这一桌搭配比较完整" : "这一桌以主菜为主");
+        reasons.add(shopScore >= 12 ? "这家店菜单覆盖较好" : "这家店有可配桌的菜单");
+
+        return new ScoredPlan(
+                new LinkedHashMap<>(plan),
+                String.valueOf(castMap(plan.get("shop")).get("id")),
+                score,
+                breakdown,
+                reasons,
+                selected
+        );
+    }
+
+    private double mainDishScore(DishItem dish, AgentContext context) {
+        double score = 12.0;
+        int hits = 0;
+        if (context.request.getCravingTags() != null) {
+            for (String tag : context.request.getCravingTags()) {
+                if (matchesTag(dish, tag)) {
+                    hits++;
+                }
+            }
+        }
+        String text = normalize(context.request.getCravingText());
+        if (!text.isBlank() && matchesTag(dish, text)) {
+            hits += 2;
+        }
+        score += Math.min(12.0, hits * 6.0);
+        score += Math.min(4.0, Math.max(0, dish.hot()) / 25.0);
+        double userRating = userRating(context.profile, dish.id());
+        if (userRating > 0) {
+            score += (userRating - 3.0) * 2.0;
+        }
+        return clamp(score, 0.0, 30.0);
+    }
+
+    private double comboBalanceScore(List<Map<String, Object>> items) {
+        Set<String> roles = new HashSet<>();
+        items.forEach(item -> roles.add(String.valueOf(item.get("role"))));
+        double score = 0.0;
+        if (roles.contains("main") || roles.contains("single")) {
+            score += 6.0;
+        }
+        if (roles.contains("side")) {
+            score += 4.0;
+        }
+        if (roles.contains("staple")) {
+            score += 4.0;
+        }
+        if (roles.contains("soup")) {
+            score += 3.0;
+        }
+        if (roles.contains("drink")) {
+            score += 3.0;
+        }
+        return score;
+    }
+
+    private double shopScore(Object shopObj, AgentContext context) {
+        int menuSize = 0;
+        double avg = 0.0;
+        String source = "";
+        if (shopObj instanceof ShopItem shop) {
+            menuSize = safeMenu(shop).size();
+            avg = shop.avg();
+            source = shop.source() == null ? "" : shop.source();
+        } else {
+            Map<String, Object> shop = castMap(shopObj);
+            menuSize = castList(shop.get("menu")).size();
+            avg = number(shop.get("avg"));
+            if (shop.get("menu_count") != null) {
+                menuSize = Math.max(menuSize, (int) number(shop.get("menu_count")));
+            }
+        }
+        double score = Math.min(10.0, menuSize * 0.4);
+        double budget = Math.max(1.0, context.request.getBudgetPerPerson());
+        if (avg > 0 && Math.abs(avg - budget) <= budget * 0.6) {
+            score += 5.0;
+        } else if (avg > 0) {
+            score += 2.0;
+        }
+        score += source.contains("高德") ? 4.0 : 5.0;
+        return Math.min(20.0, score);
+    }
+
+    private Map<String, Object> component(String label, double score, int max) {
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("label", label);
+        item.put("score", round(score));
+        item.put("max", max);
+        return item;
+    }
+
+    private Map<String, Object> rankingItem(ScoredPlan scored) {
+        Map<String, Object> plan = scored.plan();
+        Map<String, Object> shop = castMap(plan.get("shop"));
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("rank", 0);
+        item.put("score", scored.score());
+        item.put("restaurant", rankingShop(shop));
+        item.put("items", plan.getOrDefault("items", List.of()));
+        item.put("total", plan.getOrDefault("total", 0));
+        item.put("perPerson", plan.getOrDefault("perPerson", 0));
+        item.put("anchorDishId", plan.getOrDefault("anchorDishId", ""));
+        item.put("reason", String.join("；", scored.reasons()));
+        item.put("breakdown", scored.breakdown());
+        item.put("selected", scored.selected());
+        return item;
+    }
+
+    private Map<String, Object> rankingShop(Map<String, Object> shop) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        for (String key : List.of(
+                "id", "name", "city", "place", "campus", "canteen",
+                "stall", "floor", "cuisine", "avg"
+        )) {
+            if (shop.containsKey(key)) {
+                result.put(key, shop.get(key));
+            }
+        }
+        Object menu = shop.get("menu");
+        if (menu instanceof List<?> list) {
+            result.put("menu_count", list.size());
+        } else if (shop.get("menu_count") != null) {
+            result.put("menu_count", shop.get("menu_count"));
+        } else {
+            result.put("menu_count", 0);
+        }
+        return result;
+    }
+
+    private double number(Object value) {
+        return value instanceof Number number ? number.doubleValue() : 0.0;
+    }
+
+    private double clamp(double value, double min, double max) {
+        return Math.max(min, Math.min(max, value));
+    }
+
+    private Map<String, Object> externalFallback(AgentContext context) {
+        try {
+            String keyword = context.request.getCravingText() == null
+                    || context.request.getCravingText().isBlank()
+                    ? "餐厅"
+                    : context.request.getCravingText();
+            Map<String, Object> search = amapAgentService.search(
+                    keyword,
+                    context.request,
+                    12
+            );
+            rememberExternalShops(search, context);
+            return topRankedPlan(context, "校外本地算法配桌成功");
+        } catch (Exception exception) {
+            return Map.of("error", "校外 Agent 失败：" + exception.getMessage());
+        }
+    }
+
+    private Map<String, Object> topRankedPlan(
+            AgentContext context,
+            String traceSummary
+    ) {
+        List<Map<String, Object>> ranking = ranking(context, null);
+        if (ranking.isEmpty()) {
+            return Map.of(
+                    "error",
+                    "campus".equals(context.request.getPlace())
+                            ? "当前条件下没有配出可用的校内档口套餐"
+                            : "当前条件下没有找到合适的校外店铺"
+            );
+        }
+        Map<String, Object> top = ranking.get(0);
+        Map<String, Object> plan = new LinkedHashMap<>();
+        plan.put("shop", top.get("restaurant"));
+        plan.put("items", top.get("items"));
+        plan.put("total", top.get("total"));
+        plan.put("perPerson", top.get("perPerson"));
+        plan.put("anchorDishId", top.get("anchorDishId"));
+        plan.put(
+                "reason",
+                "campus".equals(context.request.getPlace())
+                        ? "根据预算、口味、忌口和店铺菜单自动配成这一桌"
+                        : "根据高德周边店铺、预算和口味自动搭配"
+        );
+        context.finalized = plan;
+        context.seenDishIds.add(String.valueOf(top.get("anchorDishId")));
+        String shopId = String.valueOf(castMap(top.get("restaurant")).get("id"));
+        context.seenShopIds.add(shopId);
+        context.trace.add(trace(
+                context.trace.size() + 1,
+                "algorithm",
+                traceSummary
+        ));
+        return plan;
+    }
+
+    private Map<String, Object> buildExternalCombo(
+            Map<String, Object> shop,
+            DishItem anchor,
+            AgentContext context
+    ) {
+        double cap = tableCap(context.request);
+        List<Map<String, Object>> items = new ArrayList<>();
+        List<DishItem> menuDishes = externalMenuDishes(shop);
+        double anchorPrice = priceInExternal(shop, anchor);
+        items.add(itemMap(anchor, anchorPrice, 1, roleOf(anchor)));
+        double total = anchorPrice;
+
+        List<ComboCandidate> candidates = new ArrayList<>();
+        for (DishItem dish : menuDishes) {
+            if (!dish.id().equals(anchor.id()) && !filterReason(dish, context).isBlocked()) {
+                candidates.add(new ComboCandidate(
+                        dish,
+                        priceInExternal(shop, dish),
+                        roleOf(dish)
+                ));
+            }
+        }
+        candidates.sort(Comparator
+                .comparingInt((ComboCandidate item) -> rolePriority(item.role()))
+                .thenComparingDouble(ComboCandidate::price));
+
+        for (ComboCandidate candidate : candidates) {
+            boolean needRole = items.stream().noneMatch(
+                    item -> candidate.role().equals(item.get("role"))
+            );
+            if (!needRole && !"side".equals(candidate.role())) {
+                continue;
+            }
+            int qty = "staple".equals(candidate.role())
+                    ? Math.max(1, Math.min(people(context.request), 2))
+                    : 1;
+            double next = total + candidate.price() * qty;
+            if (next <= cap) {
+                items.add(itemMap(candidate.dish(), candidate.price(), qty, candidate.role()));
+                total = next;
+            }
+            if (hasSideAndStaple(items) && total >= cap * 0.45) {
+                break;
+            }
+        }
+
+        if (items.size() == 1) {
+            return Map.of("ok", false, "error", "这家店暂时没有足够候选菜配桌");
+        }
+        Map<String, Object> plan = new LinkedHashMap<>();
+        plan.put("shop", shop);
+        plan.put("items", items);
+        plan.put("total", round(total));
+        plan.put("perPerson", round(total / people(context.request)));
+        plan.put("reason", "");
+        plan.put("anchorDishId", anchor.id());
+        return Map.of("ok", true, "plan", plan);
+    }
+
+    private Map<String, Object> finalizeExternalPlan(
+            Map<String, Object> shop,
+            String shopId,
+            String anchorId,
+            JsonNode args,
+            AgentContext context
+    ) {
+        if (!context.seenShopIds.contains(shopId)) {
+            return Map.of("ok", false, "errors", List.of("店铺不是本轮工具真实返回的 ID"));
+        }
+        List<Map<String, Object>> items = new ArrayList<>();
+        Set<String> unique = new HashSet<>();
+        double total = 0.0;
+        for (JsonNode itemNode : args.path("dishes")) {
+            String dishId = itemNode.path("dish_id").asText("");
+            DishItem dish = catalogService.dish(dishId);
+            if (dish == null || !context.seenDishIds.contains(dishId)) {
+                return Map.of("ok", false, "errors", List.of("菜品不是本轮真实候选：" + dishId));
+            }
+            if (filterReason(dish, context).isBlocked()) {
+                return Map.of("ok", false, "errors", List.of("菜品触发忌口或辣度限制"));
+            }
+            if (!unique.add(dishId)) {
+                continue;
+            }
+            double price = priceInExternal(shop, dish);
+            int qty = Math.max(1, itemNode.path("qty").asInt(1));
+            items.add(itemMap(dish, price, qty, itemNode.path("role").asText(roleOf(dish))));
+            total += price * qty;
+        }
+        if (items.isEmpty()) {
+            return Map.of("ok", false, "errors", List.of("至少选择一道菜"));
+        }
+        if (total > tableCap(context.request)) {
+            return Map.of("ok", false, "errors", List.of("整桌金额超过预算"));
+        }
+        Map<String, Object> plan = new LinkedHashMap<>();
+        plan.put("shop", shop);
+        plan.put("items", items);
+        plan.put("total", round(total));
+        plan.put("perPerson", round(total / people(context.request)));
+        plan.put("reason", args.path("reason").asText(""));
+        plan.put("anchorDishId", anchorId);
+        context.finalized = plan;
+        return Map.of("ok", true, "plan", plan);
+    }
+
+    private void rememberExternalShops(
+            Map<String, Object> result,
+            AgentContext context
+    ) {
+        for (Map<String, Object> shop : castList(result.get("shops"))) {
+            String id = String.valueOf(shop.get("id"));
+            if (id.isBlank()) {
+                continue;
+            }
+            context.externalShops.put(id, shop);
+            context.seenShopIds.add(id);
+        }
+    }
+
+    private List<DishItem> externalMenuDishes(Map<String, Object> shop) {
+        List<DishItem> dishes = new ArrayList<>();
+        for (Map<String, Object> item : castList(shop.get("menu"))) {
+            DishItem dish = catalogService.dish(String.valueOf(item.get("id")));
+            if (dish != null) {
+                dishes.add(dish);
+            }
+        }
+        return dishes;
+    }
+
+    private double priceInExternal(Map<String, Object> shop, DishItem dish) {
+        for (Map<String, Object> item : castList(shop.get("menu"))) {
+            if (dish.id().equals(String.valueOf(item.get("id")))) {
+                Object price = item.get("price");
+                if (price instanceof Number number) {
+                    return number.doubleValue();
+                }
+            }
+        }
+        return dish.price();
+    }
+
+    private Map<String, Object> searchDishes(JsonNode args, AgentContext context) {
+        List<DishItem> result = catalogService.searchDishes(
+                args.path("query").asText(""),
+                stringList(args.path("tags")),
+                args.path("cat").asText(context.request.getCategory()),
+                args.path("price_min").isNumber()
+                        ? args.path("price_min").asDouble()
+                        : null,
+                args.path("price_max").isNumber()
+                        ? args.path("price_max").asDouble()
+                        : context.request.getBudgetPerPerson(),
+                stringList(args.path("exclude_ids")),
+                args.path("limit").asInt(12)
+        );
+        result.forEach(dish -> context.seenDishIds.add(dish.id()));
+        return Map.of(
+                "count", result.size(),
+                "dishes", result.stream().map(catalogService::dishMap).toList()
+        );
+    }
+
+    private Map<String, Object> getDish(JsonNode args, AgentContext context) {
+        DishItem dish = catalogService.dish(args.path("dish_id").asText(""));
+        if (dish == null) {
+            return Map.of("error", "没有这个 dish_id");
+        }
+        context.seenDishIds.add(dish.id());
+        return Map.of("dish", catalogService.dishMap(dish));
+    }
+
+    private Map<String, Object> filterDishes(JsonNode args, AgentContext context) {
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (String id : stringList(args.path("dish_ids"))) {
+            DishItem dish = catalogService.dish(id);
+            if (dish == null) {
+                result.add(Map.of("dish_id", id, "ok", false, "reason", "菜品不存在"));
+                continue;
+            }
+            context.seenDishIds.add(id);
+            FilterReason check = filterReason(dish, context);
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("dish_id", id);
+            row.put("name", dish.name());
+            row.put("ok", !check.isBlocked());
+            row.put("reason", check.reason());
+            result.add(row);
+        }
+        return Map.of("count", result.size(), "results", result);
+    }
+
+    private Map<String, Object> rankDishes(JsonNode args, AgentContext context) {
+        List<DishItem> input = new ArrayList<>();
+        for (String id : stringList(args.path("dish_ids"))) {
+            DishItem dish = catalogService.dish(id);
+            if (dish != null) {
+                input.add(dish);
+                context.seenDishIds.add(id);
+            }
+        }
+        List<RankedDish> ranked = rankedCandidates(input, context);
+        return Map.of(
+                "count", ranked.size(),
+                "ranking", ranked.stream().map(item -> Map.of(
+                        "dish_id", item.dish().id(),
+                        "name", item.dish().name(),
+                        "score", item.score(),
+                        "reasons", item.reasons()
+                )).toList()
+        );
+    }
+
+    private Map<String, Object> getProfile(AgentContext context) {
+        Map<String, Object> profile = new LinkedHashMap<>();
+        profile.put("allergies", profileNode(context).path("allergies"));
+        profile.put("tastes", profileNode(context).path("tastes"));
+        profile.put("spiceMax", context.request.getSpiceMax());
+        profile.put("ratings", profileNode(context).path("ratings"));
+        profile.put("memory", profileNode(context).path("memory"));
+        return Map.of("profile", profile);
+    }
+
+    private Map<String, Object> remember(JsonNode args, AgentContext context) {
+        String text = args.path("text").asText("").trim();
+        if (text.isBlank()) {
+            return Map.of("error", "text 不能为空");
+        }
+        ArrayNode memory = profileNode(context).withArray("memory");
+        for (JsonNode item : memory) {
+            if (text.equals(item.path("text").asText())) {
+                return Map.of("ok", true, "saved", false);
+            }
+        }
+        ObjectNode item = memory.addObject();
+        item.put("id", "m" + UUID.randomUUID());
+        item.put("kind", args.path("kind").asText("preference"));
+        item.put("text", text);
+        item.put("evidence", args.path("evidence").asText(""));
+        item.put("ts", System.currentTimeMillis());
+        userDataService.putProfile(context.user.id(), profileNode(context));
+        return Map.of("ok", true, "saved", true);
+    }
+
+    private Map<String, Object> searchShops(JsonNode args, AgentContext context) {
+        if (!"campus".equals(context.request.getPlace())) {
+            try {
+                Map<String, Object> result = amapAgentService.search(
+                        args.path("keyword").asText(""),
+                        context.request,
+                        args.path("limit").asInt(12)
+                );
+                rememberExternalShops(result, context);
+                return result;
+            } catch (Exception exception) {
+                return Map.of("error", "高德搜店失败：" + exception.getMessage());
+            }
+        }
+        List<ShopItem> shops = catalogService.searchShops(
+                args.path("keyword").asText(""),
+                context.request.getSchool(),
+                context.request.getAvoidShopIds(),
+                args.path("limit").asInt(12)
+        );
+        shops.forEach(shop -> context.seenShopIds.add(shop.id()));
+        return Map.of(
+                "count", shops.size(),
+                "shops", shops.stream().map(this::shopBrief).toList()
+        );
+    }
+
+    private Map<String, Object> nearby(JsonNode args, AgentContext context) {
+        if (!"campus".equals(context.request.getPlace())) {
+            try {
+                Map<String, Object> result = amapAgentService.nearby(
+                        context.request,
+                        args.path("limit").asInt(15)
+                );
+                rememberExternalShops(result, context);
+                return result;
+            } catch (Exception exception) {
+                return Map.of("error", "高德周边搜索失败：" + exception.getMessage());
+            }
+        }
+        List<ShopItem> shops = catalogService.searchShops(
+                "",
+                context.request.getSchool(),
+                context.request.getAvoidShopIds(),
+                args.path("limit").asInt(15)
+        );
+        shops.forEach(shop -> context.seenShopIds.add(shop.id()));
+        return Map.of(
+                "count", shops.size(),
+                "shops", shops.stream().map(this::shopBrief).toList()
+        );
+    }
+
+    private Map<String, Object> shopMenu(JsonNode args, AgentContext context) {
+        Set<String> ids = new LinkedHashSet<>(stringList(args.path("shop_ids")));
+        if (!args.path("shop_id").asText("").isBlank()) {
+            ids.add(args.path("shop_id").asText());
+        }
+        List<Map<String, Object>> menus = new ArrayList<>();
+        for (String id : ids.stream().limit(8).toList()) {
+            Map<String, Object> external = context.externalShops().get(id);
+            if (external != null) {
+                menus.add(external);
+                continue;
+            }
+            ShopItem shop = catalogService.shop(id);
+            if (shop != null) {
+                context.seenShopIds.add(id);
+                menus.add(catalogService.shopMap(shop));
+            }
+        }
+        return Map.of("count", menus.size(), "menus", menus);
+    }
+
+    private Map<String, Object> shopsForDish(JsonNode args, AgentContext context) {
+        String dishId = args.path("dish_id").asText("");
+        DishItem dish = catalogService.dish(dishId);
+        if (dish == null) {
+            return Map.of("error", "没有这个 dish_id");
+        }
+        context.seenDishIds.add(dishId);
+        if (!"campus".equals(context.request.getPlace())) {
+            try {
+                Map<String, Object> result = amapAgentService.search(
+                        dish.name(),
+                        context.request,
+                        args.path("limit").asInt(8)
+                );
+                rememberExternalShops(result, context);
+                return Map.of(
+                        "dish", catalogService.dishMap(dish),
+                        "count", result.getOrDefault("count", 0),
+                        "shops", result.getOrDefault("shops", List.of())
+                );
+            } catch (Exception exception) {
+                return Map.of("error", "高德搜店失败：" + exception.getMessage());
+            }
+        }
+        List<ShopItem> shops = catalogService.shopsForDish(
+                dishId,
+                context.request.getSchool(),
+                args.path("limit").asInt(8)
+        );
+        shops.forEach(shop -> context.seenShopIds.add(shop.id()));
+        return Map.of(
+                "dish", catalogService.dishMap(dish),
+                "count", shops.size(),
+                "shops", shops.stream().map(this::shopBrief).toList()
+        );
+    }
+
+    private Map<String, Object> buildComboTool(JsonNode args, AgentContext context) {
+        String shopId = args.path("shop_id").asText("");
+        Map<String, Object> externalShop = context.externalShops().get(shopId);
+        DishItem anchor = catalogService.dish(args.path("anchor_dish_id").asText(""));
+        if (externalShop != null) {
+            if (anchor == null) {
+                return Map.of("error", "锚定菜不存在");
+            }
+            context.seenShopIds.add(shopId);
+            context.seenDishIds.add(anchor.id());
+            return buildExternalCombo(externalShop, anchor, context);
+        }
+        ShopItem shop = catalogService.shop(shopId);
+        if (shop == null || anchor == null) {
+            return Map.of("error", "店铺或锚定菜不存在");
+        }
+        context.seenShopIds.add(shop.id());
+        context.seenDishIds.add(anchor.id());
+        return buildCombo(shop, anchor, context);
+    }
+
+    private Map<String, Object> finalizePlan(JsonNode args, AgentContext context) {
+        String shopId = args.path("shop_id").asText("");
+        String anchorId = args.path("anchor_dish_id").asText("");
+        Map<String, Object> externalShop = context.externalShops().get(shopId);
+        if (externalShop != null) {
+            return finalizeExternalPlan(externalShop, shopId, anchorId, args, context);
+        }
+        ShopItem shop = catalogService.shop(shopId);
+        if (shop == null) {
+            return Map.of("ok", false, "errors", List.of("店铺不存在"));
+        }
+        if (!context.seenShopIds.contains(shopId)) {
+            return Map.of("ok", false, "errors", List.of("店铺不是本轮工具真实返回的 ID"));
+        }
+
+        List<Map<String, Object>> items = new ArrayList<>();
+        Set<String> unique = new HashSet<>();
+        double total = 0;
+        for (JsonNode itemNode : args.path("dishes")) {
+            String dishId = itemNode.path("dish_id").asText("");
+            DishItem dish = catalogService.dish(dishId);
+            if (dish == null) {
+                return Map.of("ok", false, "errors", List.of("菜品不存在：" + dishId));
+            }
+            if (!context.seenDishIds.contains(dishId)) {
+                return Map.of("ok", false, "errors", List.of("菜品不是本轮工具真实返回的 ID：" + dishId));
+            }
+            FilterReason check = filterReason(dish, context);
+            if (check.isBlocked()) {
+                return Map.of("ok", false, "errors", List.of(check.reason()));
+            }
+            if (!unique.add(dishId)) {
+                continue;
+            }
+            double price = menuPrice(shop, dish);
+            int qty = Math.max(1, itemNode.path("qty").asInt(1));
+            Map<String, Object> item = itemMap(dish, price, qty, itemNode.path("role").asText(dish.role()));
+            items.add(item);
+            total += price * qty;
+        }
+
+        double cap = tableCap(context.request);
+        if (items.isEmpty()) {
+            return Map.of("ok", false, "errors", List.of("至少选择一道菜"));
+        }
+        if (total > cap) {
+            return Map.of("ok", false, "errors", List.of("整桌金额超过预算上限 " + cap));
+        }
+        Map<String, Object> plan = new LinkedHashMap<>();
+        plan.put("shop", catalogService.shopMap(shop));
+        plan.put("items", items);
+        plan.put("total", round(total));
+        plan.put("perPerson", round(total / people(context.request)));
+        plan.put("reason", args.path("reason").asText(""));
+        plan.put("anchorDishId", anchorId);
+        context.finalized = plan;
+        return Map.of("ok", true, "plan", plan);
+    }
+
+    private Map<String, Object> buildCombo(
+            ShopItem shop,
+            DishItem anchor,
+            AgentContext context
+    ) {
+        double cap = tableCap(context.request);
+        List<Map<String, Object>> items = new ArrayList<>();
+        items.add(itemMap(anchor, menuPrice(shop, anchor), 1, roleOf(anchor)));
+        double total = menuPrice(shop, anchor);
+
+        List<ComboCandidate> candidates = new ArrayList<>();
+        for (MenuEntry entry : safeMenu(shop)) {
+            DishItem dish = catalogService.dish(entry.dishId());
+            if (dish == null || dish.id().equals(anchor.id())) {
+                continue;
+            }
+            if (filterReason(dish, context).isBlocked()) {
+                continue;
+            }
+            candidates.add(new ComboCandidate(dish, entry.price(), roleOf(dish)));
+        }
+        candidates.sort(Comparator
+                .comparingInt((ComboCandidate item) -> rolePriority(item.role()))
+                .thenComparingDouble(ComboCandidate::price));
+
+        for (ComboCandidate candidate : candidates) {
+            boolean needRole = items.stream().noneMatch(
+                    item -> candidate.role().equals(item.get("role"))
+            );
+            if (!needRole && !"side".equals(candidate.role())) {
+                continue;
+            }
+            int qty = "staple".equals(candidate.role())
+                    ? Math.max(1, Math.min(people(context.request), 2))
+                    : 1;
+            double next = total + candidate.price() * qty;
+            if (next <= cap) {
+                items.add(itemMap(candidate.dish(), candidate.price(), qty, candidate.role()));
+                total = next;
+            }
+            if (hasSideAndStaple(items) && total >= cap * 0.45) {
+                break;
+            }
+        }
+
+        if (items.size() == 1) {
+            return Map.of("ok", false, "error", "这家店暂时没有合适的配菜");
+        }
+        Map<String, Object> plan = new LinkedHashMap<>();
+        plan.put("shop", catalogService.shopMap(shop));
+        plan.put("items", items);
+        plan.put("total", round(total));
+        plan.put("perPerson", round(total / people(context.request)));
+        plan.put("reason", "");
+        plan.put("anchorDishId", anchor.id());
+        return Map.of("ok", true, "plan", plan);
+    }
+
+    private List<RankedDish> rankedCandidates(
+            List<DishItem> input,
+            AgentContext context
+    ) {
+        Set<String> wantedTags = new LinkedHashSet<>();
+        if (context.request.getCravingTags() != null) {
+            context.request.getCravingTags().forEach(tag -> wantedTags.add(normalize(tag)));
+        }
+        String text = normalize(context.request.getCravingText());
+        double budget = context.request.getBudgetPerPerson();
+        List<RankedDish> ranked = new ArrayList<>();
+        for (DishItem dish : input) {
+            double score = dish.hot() * 0.25;
+            List<String> reasons = new ArrayList<>();
+            int hits = 0;
+            for (String tag : wantedTags) {
+                if (matchesTag(dish, tag)) {
+                    hits++;
+                }
+            }
+            if (!text.isBlank() && matchesTag(dish, text)) {
+                hits += 2;
+            }
+            score += hits * 18;
+            if (hits > 0) {
+                reasons.add("匹配今日想吃");
+            }
+            if (dish.price() <= budget) {
+                score += 20 * (1 - Math.abs(budget - dish.price()) / Math.max(budget, 1) * 0.35);
+                reasons.add("价格在人均预算内");
+            }
+            double userRating = userRating(context.profile, dish.id());
+            if (userRating > 0) {
+                score += (userRating - 3.0) * 10;
+                reasons.add("参考你的历史评分");
+            }
+            if (filterReason(dish, context).isBlocked()) {
+                continue;
+            }
+            ranked.add(new RankedDish(dish, round(score), reasons));
+        }
+        ranked.sort(Comparator.comparingDouble(RankedDish::score).reversed());
+        return ranked;
+    }
+
+    private FilterReason filterReason(DishItem dish, AgentContext context) {
+        int spiceMax = context.request.getSpiceMax() == null
+                ? 3
+                : context.request.getSpiceMax();
+        if (spiceMax == 0 && dish.spicy() >= 2) {
+            return new FilterReason(true, "辣度超过你的设置");
+        }
+        if (spiceMax == 1 && dish.spicy() >= 3) {
+            return new FilterReason(true, "辣度超过你的设置");
+        }
+        JsonNode allergies = profileNode(context).path("allergies");
+        for (JsonNode allergy : allergies) {
+            for (String token : allergyTokens(allergy.asText(""))) {
+                if (dishText(dish).contains(token)) {
+                    return new FilterReason(true, "命中忌口：" + allergy.asText());
+                }
+            }
+        }
+        JsonNode banned = profileNode(context)
+                .path("banned")
+                .path("dishes");
+        if (banned.has(dish.id())) {
+            return new FilterReason(true, "近期被屏蔽");
+        }
+        return new FilterReason(false, "");
+    }
+
+    private double userRating(JsonNode profile, String dishId) {
+        JsonNode ratings = profile.path("ratings");
+        for (String key : List.of("dishAt", "dish")) {
+            JsonNode rating = ratings.path(key).path(dishId);
+            if (rating.isNumber()) {
+                return rating.asDouble();
+            }
+            if (rating.isObject() && rating.path("stars").isNumber()) {
+                return rating.path("stars").asDouble();
+            }
+        }
+        return 0;
+    }
+
+    private ObjectNode profileNode(AgentContext context) {
+        return context.profile;
+    }
+
+    private Map<String, Object> shopBrief(ShopItem shop) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("id", shop.id());
+        out.put("name", shop.name());
+        out.put("campus", shop.campus());
+        out.put("canteen", shop.canteen());
+        out.put("stall", shop.stall());
+        out.put("floor", shop.floor());
+        out.put("cuisine", shop.cuisine());
+        out.put("avg", shop.avg());
+        out.put("menu_count", safeMenu(shop).size());
+        return out;
+    }
+
+    private Map<String, Object> itemMap(
+            DishItem dish,
+            double price,
+            int qty,
+            String role
+    ) {
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("dishId", dish.id());
+        item.put("name", dish.name());
+        item.put("role", role == null ? roleOf(dish) : role);
+        item.put("price", round(price));
+        item.put("qty", qty);
+        item.put("desc", dish.desc());
+        return item;
+    }
+
+    private double menuPrice(ShopItem shop, DishItem dish) {
+        for (MenuEntry entry : safeMenu(shop)) {
+            if (dish.id().equals(entry.dishId())) {
+                return entry.price();
+            }
+        }
+        return dish.price();
+    }
+
+    private String roleOf(DishItem dish) {
+        if (dish.role() != null && !dish.role().isBlank()) {
+            return dish.role();
+        }
+        return "rice".equals(dish.cat()) ? "main"
+                : "noodle".equals(dish.cat()) ? "staple" : "side";
+    }
+
+    private int rolePriority(String role) {
+        return switch (role == null ? "" : role) {
+            case "staple" -> 0;
+            case "side" -> 1;
+            case "soup" -> 2;
+            case "drink" -> 3;
+            default -> 4;
+        };
+    }
+
+    private boolean hasSideAndStaple(List<Map<String, Object>> items) {
+        Set<String> roles = new HashSet<>();
+        items.forEach(item -> roles.add(String.valueOf(item.get("role"))));
+        return roles.contains("side") && roles.contains("staple");
+    }
+
+    private double tableCap(AgentRequest request) {
+        return Math.max(1, request.getBudgetPerPerson()) * people(request);
+    }
+
+    private int people(AgentRequest request) {
+        return request.getPeople() == null ? 1 : Math.max(1, request.getPeople());
+    }
+
+    private String dishText(DishItem dish) {
+        return normalize(
+                String.join(" ", safeStrings(dish.tags()))
+                        + " " + String.join(" ", safeStrings(dish.alg()))
+                        + " " + nullSafe(dish.name())
+                        + " " + nullSafe(dish.cui())
+                        + " " + nullSafe(dish.desc())
+        );
+    }
+
+    private boolean matchesTag(DishItem dish, String tag) {
+        String normalized = normalizeTag(tag);
+        return normalized.isBlank()
+                || dishText(dish).contains(normalized)
+                || normalizeTag(dish.cui()).equals(normalized);
+    }
+
+    private String normalizeTag(String value) {
+        String tag = normalize(value);
+        return switch (tag) {
+            case "川菜" -> "川";
+            case "粤菜" -> "粤";
+            case "湘菜" -> "湘";
+            case "赣菜" -> "赣";
+            case "鲁菜" -> "鲁";
+            case "闽菜" -> "闽";
+            case "徽菜" -> "徽";
+            case "苏浙菜", "江浙菜" -> "江浙";
+            case "家常菜" -> "家常";
+            default -> tag.endsWith("菜") && tag.length() > 1
+                    ? tag.substring(0, tag.length() - 1)
+                    : tag;
+        };
+    }
+
+    private List<String> safeStrings(List<String> values) {
+        return values == null ? List.of() : values;
+    }
+
+    private List<MenuEntry> safeMenu(ShopItem shop) {
+        return shop.menu() == null ? List.of() : shop.menu();
+    }
+
+    private List<String> stringList(JsonNode node) {
+        if (node == null || !node.isArray()) {
+            return List.of();
+        }
+        List<String> values = new ArrayList<>();
+        node.forEach(value -> {
+            String text = value.asText("");
+            if (!text.isBlank()) {
+                values.add(text);
+            }
+        });
+        return values;
+    }
+
+    private String normalize(String value) {
+        return value == null ? "" : value.trim().toLowerCase(Locale.ROOT);
+    }
+
+    private Set<String> allergyTokens(String value) {
+        String normalized = normalize(value)
+                .replace("过敏", "")
+                .replace("不吃", "")
+                .replace("忌口", "");
+        Set<String> tokens = new LinkedHashSet<>();
+        switch (normalized) {
+            case "虾蟹贝" -> tokens.addAll(List.of("虾", "蟹", "贝"));
+            case "内脏下水" -> tokens.addAll(List.of("内脏", "肝", "肚", "肠", "腰"));
+            case "鸡蛋" -> tokens.add("蛋");
+            case "乳制品" -> tokens.addAll(List.of("奶", "乳"));
+            case "豆制品" -> tokens.addAll(List.of("豆", "豆腐", "豆浆"));
+            case "麸质/面食", "麸质面食" -> tokens.addAll(List.of("面", "麦", "麸"));
+            case "花生/坚果", "花生坚果" ->
+                    tokens.addAll(List.of("花生", "坚果", "杏仁", "核桃", "腰果"));
+            case "葱姜蒜" -> tokens.addAll(List.of("葱", "姜", "蒜"));
+            case "菌菇" -> tokens.addAll(List.of("菌", "菇"));
+            default -> {
+                for (String token : normalized.split("[/、+，, ]+")) {
+                    if (!token.isBlank()) {
+                        tokens.add(token);
+                    }
+                }
+            }
+        }
+        return tokens;
+    }
+
+    private String nullSafe(String value) {
+        return value == null ? "" : value;
+    }
+
+    private double round(double value) {
+        return Math.round(value * 100.0) / 100.0;
+    }
+
+    private Map<String, Object> castMap(Object value) {
+        if (value instanceof Map<?, ?> map) {
+            Map<String, Object> out = new LinkedHashMap<>();
+            map.forEach((key, item) -> out.put(String.valueOf(key), item));
+            return out;
+        }
+        return new LinkedHashMap<>();
+    }
+
+    private List<Map<String, Object>> castList(Object value) {
+        if (!(value instanceof List<?> list)) {
+            return List.of();
+        }
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Object item : list) {
+            if (item instanceof Map<?, ?> map) {
+                Map<String, Object> row = new LinkedHashMap<>();
+                map.forEach((key, entry) -> row.put(String.valueOf(key), entry));
+                out.add(row);
+            }
+        }
+        return out;
+    }
+
+    private Map<String, Object> trace(int step, String tool, String summary) {
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("step", step);
+        item.put("tool", tool);
+        item.put("summary", summary);
+        return item;
+    }
+
+    private ObjectNode function(
+            String name,
+            String description,
+            ObjectNode parameters
+    ) {
+        ObjectNode tool = objectMapper.createObjectNode();
+        tool.put("type", "function");
+        ObjectNode function = tool.putObject("function");
+        function.put("name", name);
+        function.put("description", description);
+        function.set("parameters", parameters);
+        return tool;
+    }
+
+    private ObjectNode objectSchema(
+            Map<String, JsonNode> properties,
+            List<String> required
+    ) {
+        ObjectNode schema = objectMapper.createObjectNode();
+        schema.put("type", "object");
+        ObjectNode props = schema.putObject("properties");
+        properties.forEach(props::set);
+        ArrayNode requiredNode = schema.putArray("required");
+        required.forEach(requiredNode::add);
+        return schema;
+    }
+
+    private JsonNode stringProperty(String description) {
+        return objectMapper.createObjectNode()
+                .put("type", "string")
+                .put("description", description);
+    }
+
+    private JsonNode numberProperty(String description) {
+        return objectMapper.createObjectNode()
+                .put("type", "number")
+                .put("description", description);
+    }
+
+    private JsonNode arrayProperty(String description) {
+        ObjectNode node = objectMapper.createObjectNode();
+        node.put("type", "array");
+        node.put("description", description);
+        node.putObject("items").put("type", "string");
+        return node;
+    }
+
+    private JsonNode enumProperty(List<String> values) {
+        ObjectNode node = objectMapper.createObjectNode();
+        node.put("type", "string");
+        ArrayNode array = node.putArray("enum");
+        values.forEach(array::add);
+        return node;
+    }
+
+    private record FilterReason(boolean isBlocked, String reason) {
+        static FilterReason allowed() {
+            return new FilterReason(false, "");
+        }
+    }
+
+    private record RankedDish(DishItem dish, double score, List<String> reasons) {
+    }
+
+    private record ScoredPlan(
+            Map<String, Object> plan,
+            String shopId,
+            double score,
+            List<Map<String, Object>> breakdown,
+            List<String> reasons,
+            boolean selected
+    ) {
+    }
+
+    private record ComboCandidate(DishItem dish, double price, String role) {
+    }
+
+    public static final class AgentContext {
+
+        private final LoginUser user;
+        private final AgentRequest request;
+        private final ObjectNode profile;
+        private final Set<String> seenDishIds = new LinkedHashSet<>();
+        private final Set<String> seenShopIds = new LinkedHashSet<>();
+        private final Map<String, Map<String, Object>> externalShops =
+                new LinkedHashMap<>();
+        private final List<Map<String, Object>> trace = new ArrayList<>();
+        private Map<String, Object> finalized;
+
+        private AgentContext(
+                LoginUser user,
+                AgentRequest request,
+                ObjectNode profile
+        ) {
+            this.user = user;
+            this.request = request;
+            this.profile = profile;
+        }
+
+        public AgentRequest request() {
+            return request;
+        }
+
+        public ObjectNode profile() {
+            return profile;
+        }
+
+        public Set<String> seenDishIds() {
+            return seenDishIds;
+        }
+
+        public Set<String> seenShopIds() {
+            return seenShopIds;
+        }
+
+        public Map<String, Map<String, Object>> externalShops() {
+            return externalShops;
+        }
+
+        public List<Map<String, Object>> trace() {
+            return trace;
+        }
+
+        public Map<String, Object> finalized() {
+            return finalized;
+        }
+    }
+}

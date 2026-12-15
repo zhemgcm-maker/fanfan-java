@@ -1,0 +1,319 @@
+package org.example.fanfan.service;
+
+import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import org.example.fanfan.pojo.AgentRequest;
+import org.example.fanfan.pojo.LoginUser;
+import org.example.fanfan.service.AgentToolService.AgentContext;
+import org.springframework.stereotype.Service;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+
+@Service
+public class AgentRunService {
+
+    private static final int MAX_STEPS = 14;
+
+    private final LlmProxyService llmProxyService;
+    private final AgentToolService toolService;
+    private final ObjectMapper objectMapper;
+
+    public AgentRunService(
+            LlmProxyService llmProxyService,
+            AgentToolService toolService,
+            ObjectMapper objectMapper
+    ) {
+        this.llmProxyService = llmProxyService;
+        this.toolService = toolService;
+        this.objectMapper = objectMapper;
+    }
+
+    public Map<String, Object> run(LoginUser user, AgentRequest request) {
+        AgentContext context = toolService.newContext(user, request);
+        if (!llmProxyService.isConfigured()) {
+            return fallbackResult(
+                    context,
+                    "后端未配置 DEEPSEEK_API_KEY，已使用本地算法"
+            );
+        }
+
+        ArrayNode tools = toolService.tools();
+        ArrayNode messages = objectMapper.createArrayNode();
+        messages.addObject()
+                .put("role", "system")
+                .put("content", systemPrompt(request, tools));
+        messages.addObject()
+                .put("role", "user")
+                .put("content", objectMapper.valueToTree(request).toString());
+
+        try {
+            for (int step = 1; step <= MAX_STEPS; step++) {
+                ObjectNode payload = objectMapper.createObjectNode();
+                payload.put("model", "deepseek-chat");
+                payload.put("temperature", 0.25);
+                payload.put("max_tokens", 2048);
+                payload.set("messages", messages);
+                payload.set("tools", tools);
+                payload.put("tool_choice", "auto");
+
+                Map<String, Object> response = llmProxyService.chat(payload);
+                String text = String.valueOf(response.getOrDefault("text", ""));
+                JsonNode toolCallsNode = objectMapper.valueToTree(
+                        response.getOrDefault("tool_calls", List.of())
+                );
+
+                if (!toolCallsNode.isArray() || toolCallsNode.isEmpty()) {
+                    ToolCall parsed = parseTextToolCall(text);
+                    if (parsed == null) {
+                        if (!text.isBlank()) {
+                            messages.addObject()
+                                    .put("role", "assistant")
+                                    .put("content", text);
+                        }
+                        messages.addObject()
+                                .put("role", "user")
+                                .put("content",
+                                        "请继续调用工具；最终必须调用 finalize，"
+                                                + "且店铺和菜品 ID 必须来自工具结果。");
+                        continue;
+                    }
+                    Map<String, Object> output = executeTool(
+                            parsed.name(),
+                            parsed.arguments(),
+                            context,
+                            step
+                    );
+                    if (context.finalized() != null) {
+                        return successResult(
+                                context,
+                                context.finalized(),
+                                context.trace(),
+                                "agent"
+                        );
+                    }
+                    messages.addObject()
+                            .put("role", "assistant")
+                            .put("content", text);
+                    messages.addObject()
+                            .put("role", "user")
+                            .put("content",
+                                    "工具 " + parsed.name() + " 返回："
+                                            + objectMapper.writeValueAsString(output));
+                    continue;
+                }
+
+                ObjectNode assistant = messages.addObject();
+                assistant.put("role", "assistant");
+                assistant.put("content", text);
+                assistant.set("tool_calls", toolCallsNode);
+
+                for (JsonNode toolCall : toolCallsNode) {
+                    String id = toolCall.path("id").asText("call_" + UUID.randomUUID());
+                    String name = toolCall.path("function").path("name").asText("");
+                    JsonNode arguments = parseArguments(
+                            toolCall.path("function").path("arguments")
+                    );
+                    Map<String, Object> output = executeTool(
+                            name,
+                            arguments,
+                            context,
+                            step
+                    );
+
+                    ObjectNode toolMessage = messages.addObject();
+                    toolMessage.put("role", "tool");
+                    toolMessage.put("tool_call_id", id);
+                    toolMessage.put("name", name);
+                    toolMessage.put(
+                            "content",
+                            objectMapper.writeValueAsString(output)
+                    );
+
+                    if (context.finalized() != null) {
+                        return successResult(
+                                context,
+                                context.finalized(),
+                                context.trace(),
+                                "agent"
+                        );
+                    }
+                }
+            }
+        } catch (Exception exception) {
+            return fallbackResult(
+                    context,
+                    "Agent 执行失败，已回退本地算法：" + exception.getMessage()
+            );
+        }
+
+        return fallbackResult(context, "Agent 达到步数上限，已回退本地算法");
+    }
+
+    private Map<String, Object> executeTool(
+            String name,
+            JsonNode args,
+            AgentContext context,
+            int step
+    ) {
+        Map<String, Object> output = toolService.execute(name, args, context);
+        Map<String, Object> trace = new LinkedHashMap<>();
+        trace.put("step", step);
+        trace.put("tool", name);
+        trace.put(
+                "summary",
+                summarizeToolOutput(name, output)
+        );
+        context.trace().add(trace);
+        return output;
+    }
+
+    private String summarizeToolOutput(
+            String name,
+            Map<String, Object> output
+    ) {
+        if (output.containsKey("error")) {
+            return "失败：" + output.get("error");
+        }
+        if (output.containsKey("errors")) {
+            return "校验失败：" + output.get("errors");
+        }
+        Object count = output.get("count");
+        if (count != null) {
+            return "返回 " + count + " 条结果";
+        }
+        if (Boolean.TRUE.equals(output.get("ok"))) {
+            return "执行成功";
+        }
+        return name + " 执行完成";
+    }
+
+    private Map<String, Object> fallbackResult(
+            AgentContext context,
+            String notice
+    ) {
+        Map<String, Object> plan = toolService.fallback(context);
+        if (plan.containsKey("error")) {
+            Map<String, Object> error = new LinkedHashMap<>();
+            error.put("ok", false);
+            error.put("error", plan.get("error"));
+            error.put("notice", notice);
+            error.put("trace", context.trace());
+            return error;
+        }
+        Map<String, Object> response = successResult(
+                context,
+                plan,
+                context.trace(),
+                "algorithm"
+        );
+        response.put("notice", notice);
+        return response;
+    }
+
+    private Map<String, Object> successResult(
+            AgentContext context,
+            Map<String, Object> plan,
+            List<Map<String, Object>> trace,
+            String source
+    ) {
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("ok", true);
+        response.put("source", source);
+        response.put("restaurant", plan.get("shop"));
+        response.put("items", plan.get("items"));
+        response.put("total", plan.get("total"));
+        response.put("perPerson", plan.get("perPerson"));
+        response.put("reason", plan.getOrDefault("reason", ""));
+        response.put("anchorDishId", plan.getOrDefault("anchorDishId", ""));
+        response.put("ranking", toolService.ranking(context, plan));
+        response.put("trace", trace);
+        return response;
+    }
+
+    private String systemPrompt(AgentRequest request, ArrayNode tools) {
+        return """
+                你是饭饭的餐饮决策 Agent。你必须通过工具获取事实，不能编造店铺或菜品。
+                工作顺序通常是：
+                1. 先读取用户画像。
+                2. 检索并过滤符合预算、辣度、忌口的菜品。
+                3. 查询能做这些菜的真实店铺。
+                4. 查看店铺菜单，并围绕锚定菜配一桌。
+                5. 最后调用 finalize；店铺和菜品 ID 必须来自本轮工具结果。
+
+                当前请求：
+                city=%s
+                place=%s
+                school=%s
+                category=%s
+                budgetPerPerson=%s
+                people=%s
+                cravingTags=%s
+                cravingText=%s
+
+                可用工具数量：%d。
+                工具调用失败时换条件重试，但总步数最多 14 步。
+                不要输出 Markdown，不要虚构 ID。
+                """.formatted(
+                request.getCity(),
+                request.getPlace(),
+                request.getSchool(),
+                request.getCategory(),
+                request.getBudgetPerPerson(),
+                request.getPeople(),
+                request.getCravingTags(),
+                request.getCravingText(),
+                tools.size()
+        );
+    }
+
+    private ToolCall parseTextToolCall(String text) {
+        if (text == null || text.isBlank()) {
+            return null;
+        }
+        int start = text.indexOf('{');
+        int end = text.lastIndexOf('}');
+        if (start < 0 || end <= start) {
+            return null;
+        }
+        try {
+            JsonNode node = objectMapper.readTree(text.substring(start, end + 1));
+            String name = node.path("tool").asText(
+                    node.path("name").asText("")
+            );
+            if (name.isBlank()) {
+                return null;
+            }
+            return new ToolCall(name, node.path("args"));
+        } catch (Exception exception) {
+            return null;
+        }
+    }
+
+    private JsonNode parseArguments(JsonNode node) {
+        if (node == null) {
+            return objectMapper.createObjectNode();
+        }
+        if (node.isObject()) {
+            return node;
+        }
+        String text = node.asText("");
+        try {
+            return text.isBlank()
+                    ? objectMapper.createObjectNode()
+                    : objectMapper.readTree(text);
+        } catch (Exception exception) {
+            return objectMapper.createObjectNode();
+        }
+    }
+
+    private record ToolCall(String name, JsonNode arguments) {
+    }
+}

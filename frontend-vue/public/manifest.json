@@ -1,0 +1,23 @@
+{
+  "name": "饭饭 AI · 今天吃啥",
+  "short_name": "饭饭",
+  "description": "根据预算、口味和真实菜单配好今天这一桌",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#fff8f2",
+  "theme_color": "#ff7a1a",
+  "icons": [
+    {
+      "src": "/assets/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/assets/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
