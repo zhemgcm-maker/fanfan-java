@@ -14,7 +14,7 @@ public class WebConfig implements WebMvcConfigurer {
     public WebConfig(JwtAuthInterceptor jwtAuthInterceptor) {
         this.jwtAuthInterceptor = jwtAuthInterceptor;
     }
-
+    // 为所有/api/**路径添加拦截器，除了/api/health, /api/register, /api/login
     @Override
     public void addInterceptors(InterceptorRegistry registry) {
         registry.addInterceptor(jwtAuthInterceptor)

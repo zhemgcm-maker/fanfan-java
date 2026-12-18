@@ -1,5 +1,9 @@
 name: fanfan-app
 
+# 饭饭 AI · 今天吃啥 —— 全容器编排
+# 端口规划：8083 前端 / 8084 后端 API / 3308 MySQL（仅本机）/ Redis 不对外暴露
+# 环境变量来自项目根目录的 .env（cp backend/.env.example .env 后填）
+
 services:
   fanfan-mysql:
     image: mysql:8.4
@@ -12,10 +16,12 @@ services:
       MYSQL_USER: fanfan_app
       MYSQL_PASSWORD: ${FANFAN_DB_PASSWORD}
     volumes:
+      # 数据目录在宿主机上，删容器不丢数据
       - /home/student/fanfan-mysql/data:/var/lib/mysql
       - ./deploy/mysql/conf.d:/etc/mysql/conf.d:ro
       - ./deploy/mysql/init:/docker-entrypoint-initdb.d:ro
     ports:
+      # 只绑回环，外面只能通过 SSH 隧道连
       - "127.0.0.1:3308:3306"
     healthcheck:
       test:
@@ -30,10 +36,35 @@ services:
     networks:
       - fanfan-net
 
+  fanfan-redis:
+    image: redis:7-alpine
+    container_name: fanfan-redis
+    restart: unless-stopped
+    # 缓存与限流状态都可重建，关掉持久化；限内存防把虚拟机吃满
+    command:
+      [
+        "redis-server",
+        "--save",
+        "",
+        "--appendonly",
+        "no",
+        "--maxmemory",
+        "256mb",
+        "--maxmemory-policy",
+        "allkeys-lru"
+      ]
+    # 不写 ports：只有 fanfan-net 内的后端能访问
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+    networks:
+      - fanfan-net
+
   fanfan-backend:
+    # 已在虚拟机里 docker build -t fanfan-backend:1.0 ./backend 打好，这里不再重复构建
     image: fanfan-backend:1.0
-    build:
-      context: ./backend
     container_name: fanfan-backend
     restart: unless-stopped
     environment:
@@ -46,6 +77,10 @@ services:
       DB_PASSWORD: ${FANFAN_DB_PASSWORD}
       DB_DRIVER: com.mysql.cj.jdbc.Driver
       DB_INIT_MODE: always
+      # 容器内必须写服务名，写 127.0.0.1 会指向后端自己
+      REDIS_HOST: fanfan-redis
+      REDIS_PORT: 6379
+      REDIS_DATABASE: 0
       JWT_SECRET: ${FANFAN_JWT_SECRET}
       JWT_EXPIRE_SECONDS: 604800
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
@@ -53,19 +88,25 @@ services:
       SUBMIT_ADMIN_KEY: ${SUBMIT_ADMIN_KEY:-}
       JAVA_TOOL_OPTIONS: -Xmx512m
     ports:
+      # 宿主机 8081 已被另一个项目的 nginx 占用，这里走 8084
       - "8084:8081"
     depends_on:
       fanfan-mysql:
+        condition: service_healthy
+      fanfan-redis:
         condition: service_healthy
     networks:
       - fanfan-net
 
   fanfan-web:
-    image: fanfan-web:1.0
-    build:
-      context: ./frontend-vue
+    # 用官方 nginx 挂载现成的 dist，不在虚拟机里跑 npm ci
+    image: nginx:1.20.2
     container_name: fanfan-web
     restart: unless-stopped
+    volumes:
+      # dist 与 nginx.conf 必须是宿主机上真实存在的文件/目录
+      - ./frontend-vue/dist:/usr/share/nginx/html:ro
+      - ./frontend-vue/nginx.conf:/etc/nginx/conf.d/default.conf:ro
     ports:
       - "8083:80"
     depends_on:

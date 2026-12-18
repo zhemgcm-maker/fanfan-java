@@ -1,20 +1,18 @@
 package org.example.fanfan.service.impl;
 
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 
 import org.example.fanfan.common.ApiException;
 import org.example.fanfan.mapper.MenuSubmissionMapper;
 import org.example.fanfan.pojo.LoginUser;
 import org.example.fanfan.pojo.MenuSubmissionRow;
 import org.example.fanfan.service.MenuSubmissionService;
+import org.example.fanfan.service.SubmitRateLimiter;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
@@ -27,23 +25,22 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 
 @Service
 public class MenuSubmissionServiceImpl implements MenuSubmissionService {
-
     private static final long CHINA_OFFSET_MILLIS = 8L * 60 * 60 * 1000;
     private static final long DAY_MILLIS = 24L * 60 * 60 * 1000;
 
     private final MenuSubmissionMapper mapper;
     private final ObjectMapper objectMapper;
+    private final SubmitRateLimiter submitRateLimiter;
     private final int dailyMax;
     private final int perMinute;
     private final int maxImages;
     private final int maxImageChars;
     private final long exportMaxBytes;
-    private final ConcurrentHashMap<String, Deque<Long>> submitHits =
-            new ConcurrentHashMap<>();
 
     public MenuSubmissionServiceImpl(
             MenuSubmissionMapper mapper,
             ObjectMapper objectMapper,
+            SubmitRateLimiter submitRateLimiter,
             @Value("${app.submit.daily-max}") int dailyMax,
             @Value("${app.submit.per-minute}") int perMinute,
             @Value("${app.submit.max-images}") int maxImages,
@@ -52,6 +49,7 @@ public class MenuSubmissionServiceImpl implements MenuSubmissionService {
     ) {
         this.mapper = mapper;
         this.objectMapper = objectMapper;
+        this.submitRateLimiter = submitRateLimiter;
         this.dailyMax = dailyMax;
         this.perMinute = perMinute;
         this.maxImages = maxImages;
@@ -92,8 +90,11 @@ public class MenuSubmissionServiceImpl implements MenuSubmissionService {
             }
         }
 
-        if (submitTooFast(user.id())) {
-            throw new ApiException(HttpStatus.TOO_MANY_REQUESTS, "提交太快了，缓一缓再来");
+        if (!submitRateLimiter.allow(user.id())) {
+            throw new ApiException(
+                    HttpStatus.TOO_MANY_REQUESTS,
+                    "提交太快了，缓一缓再来"
+            );
         }
 
         long[] dayRange = chinaDayRange(System.currentTimeMillis());
@@ -267,25 +268,6 @@ public class MenuSubmissionServiceImpl implements MenuSubmissionService {
         long chinaStart = Math.floorDiv(chinaNow, DAY_MILLIS) * DAY_MILLIS;
         long start = chinaStart - CHINA_OFFSET_MILLIS;
         return new long[]{start, start + DAY_MILLIS};
-    }
-
-    private boolean submitTooFast(String userId) {
-        long now = System.currentTimeMillis();
-        Deque<Long> hits = submitHits.computeIfAbsent(
-                userId,
-                ignored -> new ArrayDeque<>()
-        );
-        synchronized (hits) {
-            while (!hits.isEmpty() && now - hits.peekFirst() >= 60_000) {
-                hits.removeFirst();
-            }
-            hits.addLast(now);
-            boolean tooFast = hits.size() > perMinute;
-            if (submitHits.size() > 5_000) {
-                submitHits.clear();
-            }
-            return tooFast;
-        }
     }
 
     private List<JsonNode> parseImages(String images) {

@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.stream.Collectors;
 
 import org.example.fanfan.mapper.CatalogDbMapper;
@@ -149,6 +150,50 @@ public class CatalogService {
         return List.copyOf(shops);
     }
 
+    public String normalizeTagValue(String value) {
+        return normalizeTag(value);
+    }
+
+    public Set<String> normalizedTagVocabulary() {
+        Set<String> vocabulary = new TreeSet<>();
+        for (DishItem dish : dishes) {
+            vocabulary.addAll(dishTags(dish));
+        }
+        return Set.copyOf(vocabulary);
+    }
+
+    public List<String> commonTagVocabulary(int limit) {
+        Map<String, Integer> frequency = new HashMap<>();
+        for (DishItem dish : dishes) {
+            for (String tag : dishTags(dish)) {
+                frequency.merge(tag, 1, Integer::sum);
+            }
+        }
+        return frequency.entrySet().stream()
+                .sorted(Comparator
+                        .comparingInt(
+                                (Map.Entry<String, Integer> entry) ->
+                                        entry.getValue()
+                        )
+                        .reversed()
+                        .thenComparing(
+                                (Map.Entry<String, Integer> entry) ->
+                                        entry.getKey()
+                        ))
+                .limit(Math.max(1, Math.min(limit, 300)))
+                .map(Map.Entry::getKey)
+                .toList();
+    }
+
+    public boolean hasAnyDishMatchingQuery(String query) {
+        String q = normalize(query);
+        if (q.isBlank()) {
+            return true;
+        }
+        return dishes.stream()
+                .anyMatch(dish -> dishSearchText(dish).contains(q));
+    }
+
     public List<DishItem> searchDishes(
             String query,
             Collection<String> tags,
@@ -158,8 +203,31 @@ public class CatalogService {
             Collection<String> excludedIds,
             int limit
     ) {
+        return searchDishes(
+                query,
+                tags,
+                List.of(),
+                category,
+                minPrice,
+                maxPrice,
+                excludedIds,
+                limit
+        );
+    }
+
+    public List<DishItem> searchDishes(
+            String query,
+            Collection<String> tags,
+            Collection<String> excludedTags,
+            String category,
+            Double minPrice,
+            Double maxPrice,
+            Collection<String> excludedIds,
+            int limit
+    ) {
         String q = normalize(query);
         Set<String> wantedTags = normalizeSet(tags);
+        Set<String> blockedTags = normalizeSet(excludedTags);
         Set<String> excluded = excludedIds == null
                 ? Set.of()
                 : new HashSet<>(excludedIds);
@@ -171,6 +239,9 @@ public class CatalogService {
                 .filter(dish -> minPrice == null || dish.price() >= minPrice)
                 .filter(dish -> maxPrice == null || dish.price() <= maxPrice)
                 .filter(dish -> q.isBlank() || dishSearchText(dish).contains(q))
+                .filter(dish -> blockedTags.isEmpty()
+                        || dishTags(dish).stream()
+                                .noneMatch(blockedTags::contains))
                 .filter(dish -> wantedTags.isEmpty()
                         || dishTags(dish).stream().anyMatch(wantedTags::contains))
                 .sorted(Comparator

@@ -12,6 +12,7 @@ import java.util.Set;
 import java.util.UUID;
 
 import org.example.fanfan.pojo.AgentRequest;
+import org.example.fanfan.pojo.CravingIntent;
 import org.example.fanfan.pojo.LoginUser;
 import org.example.fanfan.service.CatalogService.DishItem;
 import org.example.fanfan.service.CatalogService.MenuEntry;
@@ -44,22 +45,42 @@ public class AgentToolService {
     }
 
     public AgentContext newContext(LoginUser user, AgentRequest request) {
+        return newContext(
+                user,
+                request,
+                new CravingIntent(
+                        request.getCravingText(),
+                        "",
+                        List.of(),
+                        List.of(),
+                        "fallback"
+                )
+        );
+    }
+
+    public AgentContext newContext(
+            LoginUser user,
+            AgentRequest request,
+            CravingIntent cravingIntent
+    ) {
         JsonNode profile = userDataService.getProfile(user.id());
         ObjectNode profileNode = profile != null && profile.isObject()
                 ? profile.deepCopy()
                 : objectMapper.createObjectNode();
-        return new AgentContext(user, request, profileNode);
+        return new AgentContext(user, request, profileNode, cravingIntent);
     }
 
     public ArrayNode tools() {
         ArrayNode tools = objectMapper.createArrayNode();
         tools.add(function(
                 "search_dishes",
-                "在本地菜品库检索菜品，返回真实 dish_id。",
+                "在本地菜品库按结构化关键词和标签检索菜品，返回真实 dish_id。"
+                        + "口语请优先使用后端已经解析好的 query、tagsAny 和 excludeTags。",
                 objectSchema(
                         Map.of(
-                                "query", stringProperty("菜名、菜系、食材或做法"),
-                                "tags", arrayProperty("口味标签"),
+                                "query", stringProperty("精确菜名、菜系、食材或做法，不要把整句口语塞进来"),
+                                "tags", arrayProperty("软偏好标签，同一概念的近义标签可多选"),
+                                "exclude_tags", arrayProperty("用户明确不想吃的标签，如 凉、重口"),
                                 "cat", enumProperty(List.of("rice", "noodle", "other")),
                                 "price_min", numberProperty("单菜最低价"),
                                 "price_max", numberProperty("单菜最高价"),
@@ -222,8 +243,9 @@ public class AgentToolService {
         if ("campus".equals(context.request.getPlace())) {
             List<DishItem> candidates = rankedCandidates(
                     catalogService.searchDishes(
-                            context.request.getCravingText(),
-                            context.request.getCravingTags(),
+                            canonicalQuery(context),
+                            preferredSoftTags(context),
+                            excludedSoftTags(context),
                             context.request.getCategory(),
                             null,
                             context.request.getBudgetPerPerson(),
@@ -380,15 +402,13 @@ public class AgentToolService {
     private double mainDishScore(DishItem dish, AgentContext context) {
         double score = 12.0;
         int hits = 0;
-        if (context.request.getCravingTags() != null) {
-            for (String tag : context.request.getCravingTags()) {
-                if (matchesTag(dish, tag)) {
-                    hits++;
-                }
+        for (String tag : preferredSoftTags(context)) {
+            if (matchesTag(dish, tag)) {
+                hits++;
             }
         }
-        String text = normalize(context.request.getCravingText());
-        if (!text.isBlank() && matchesTag(dish, text)) {
+        String query = normalize(canonicalQuery(context));
+        if (!query.isBlank() && matchesTag(dish, query)) {
             hits += 2;
         }
         score += Math.min(12.0, hits * 6.0);
@@ -505,10 +525,7 @@ public class AgentToolService {
 
     private Map<String, Object> externalFallback(AgentContext context) {
         try {
-            String keyword = context.request.getCravingText() == null
-                    || context.request.getCravingText().isBlank()
-                    ? "餐厅"
-                    : context.request.getCravingText();
+            String keyword = externalSearchKeyword(context);
             Map<String, Object> search = amapAgentService.search(
                     keyword,
                     context.request,
@@ -519,6 +536,18 @@ public class AgentToolService {
         } catch (Exception exception) {
             return Map.of("error", "校外 Agent 失败：" + exception.getMessage());
         }
+    }
+
+    private String externalSearchKeyword(AgentContext context) {
+        String query = canonicalQuery(context).trim();
+        if (!query.isBlank()) {
+            return query;
+        }
+        if (!context.cravingIntent().tagsAny().isEmpty()) {
+            return context.cravingIntent().tagsAny().get(0);
+        }
+        String raw = context.request.getCravingText();
+        return raw == null || raw.isBlank() ? "餐厅" : raw.trim();
     }
 
     private Map<String, Object> topRankedPlan(
@@ -703,9 +732,25 @@ public class AgentToolService {
     }
 
     private Map<String, Object> searchDishes(JsonNode args, AgentContext context) {
+        CravingIntent intent = context.cravingIntent();
+        String rawQuery = args.path("query").asText("");
+        String query = effectiveToolQuery(rawQuery, context);
+        Set<String> tagSet = new LinkedHashSet<>(
+                stringList(args.path("tags"))
+        );
+        for (String tag : intent.tagsAny()) {
+            tagSet.add(tag);
+        }
+        List<String> tags = new ArrayList<>(tagSet);
+        Set<String> excluded = new LinkedHashSet<>(
+                stringList(args.path("exclude_tags"))
+        );
+        excluded.addAll(intent.excludeTags());
+
         List<DishItem> result = catalogService.searchDishes(
-                args.path("query").asText(""),
-                stringList(args.path("tags")),
+                query,
+                tags,
+                new ArrayList<>(excluded),
                 args.path("cat").asText(context.request.getCategory()),
                 args.path("price_min").isNumber()
                         ? args.path("price_min").asDouble()
@@ -1057,11 +1102,8 @@ public class AgentToolService {
             List<DishItem> input,
             AgentContext context
     ) {
-        Set<String> wantedTags = new LinkedHashSet<>();
-        if (context.request.getCravingTags() != null) {
-            context.request.getCravingTags().forEach(tag -> wantedTags.add(normalize(tag)));
-        }
-        String text = normalize(context.request.getCravingText());
+        Set<String> wantedTags = preferredSoftTags(context);
+        String query = normalize(canonicalQuery(context));
         double budget = context.request.getBudgetPerPerson();
         List<RankedDish> ranked = new ArrayList<>();
         for (DishItem dish : input) {
@@ -1073,7 +1115,7 @@ public class AgentToolService {
                     hits++;
                 }
             }
-            if (!text.isBlank() && matchesTag(dish, text)) {
+            if (!query.isBlank() && matchesTag(dish, query)) {
                 hits += 2;
             }
             score += hits * 18;
@@ -1107,6 +1149,14 @@ public class AgentToolService {
         }
         if (spiceMax == 1 && dish.spicy() >= 3) {
             return new FilterReason(true, "辣度超过你的设置");
+        }
+        for (String excluded : excludedSoftTags(context)) {
+            if (matchesTag(dish, excluded)) {
+                return new FilterReason(
+                        true,
+                        "不符合这次不想吃的口味：" + excluded
+                );
+            }
         }
         JsonNode allergies = profileNode(context).path("allergies");
         for (JsonNode allergy : allergies) {
@@ -1229,6 +1279,68 @@ public class AgentToolService {
         return normalized.isBlank()
                 || dishText(dish).contains(normalized)
                 || normalizeTag(dish.cui()).equals(normalized);
+    }
+
+    private Set<String> preferredSoftTags(AgentContext context) {
+        Set<String> tags = new LinkedHashSet<>();
+        if (context.request.getCravingTags() != null) {
+            for (String tag : context.request.getCravingTags()) {
+                String normalized = normalizeTag(tag);
+                if (!normalized.isBlank()) {
+                    tags.add(normalized);
+                }
+            }
+        }
+        for (String tag : context.cravingIntent().tagsAny()) {
+            String normalized = normalizeTag(tag);
+            if (!normalized.isBlank()) {
+                tags.add(normalized);
+            }
+        }
+        tags.removeAll(excludedSoftTags(context));
+        return tags;
+    }
+
+    private Set<String> excludedSoftTags(AgentContext context) {
+        Set<String> excludes = new LinkedHashSet<>();
+        for (String tag : context.cravingIntent().excludeTags()) {
+            String normalized = normalizeTag(tag);
+            if (!normalized.isBlank()) {
+                excludes.add(normalized);
+            }
+        }
+        return excludes;
+    }
+
+    private String canonicalQuery(AgentContext context) {
+        String query = context.cravingIntent().query();
+        return query == null ? "" : query;
+    }
+
+    private String effectiveToolQuery(String rawQuery, AgentContext context) {
+        String raw = rawQuery == null ? "" : rawQuery.trim();
+        CravingIntent intent = context.cravingIntent();
+        if (raw.isBlank()
+                || isRawCravingQuery(raw, intent.originalText())) {
+            return intent.query();
+        }
+        if (catalogService.hasAnyDishMatchingQuery(raw)) {
+            return raw;
+        }
+        String normalizedTag = normalizeTag(raw);
+        if (catalogService.hasAnyDishMatchingQuery(normalizedTag)) {
+            return normalizedTag;
+        }
+        return intent.query();
+    }
+
+    private boolean isRawCravingQuery(String query, String originalText) {
+        String q = normalize(query);
+        String original = normalize(originalText);
+        return !q.isBlank()
+                && !original.isBlank()
+                && (q.equals(original)
+                || (q.length() > 6 && original.contains(q)));
     }
 
     private String normalizeTag(String value) {
@@ -1425,6 +1537,7 @@ public class AgentToolService {
         private final LoginUser user;
         private final AgentRequest request;
         private final ObjectNode profile;
+        private final CravingIntent cravingIntent;
         private final Set<String> seenDishIds = new LinkedHashSet<>();
         private final Set<String> seenShopIds = new LinkedHashSet<>();
         private final Map<String, Map<String, Object>> externalShops =
@@ -1435,11 +1548,21 @@ public class AgentToolService {
         private AgentContext(
                 LoginUser user,
                 AgentRequest request,
-                ObjectNode profile
+                ObjectNode profile,
+                CravingIntent cravingIntent
         ) {
             this.user = user;
             this.request = request;
             this.profile = profile;
+            this.cravingIntent = cravingIntent == null
+                    ? new CravingIntent(
+                            request.getCravingText(),
+                            "",
+                            List.of(),
+                            List.of(),
+                            "fallback"
+                    )
+                    : cravingIntent;
         }
 
         public AgentRequest request() {
@@ -1448,6 +1571,10 @@ public class AgentToolService {
 
         public ObjectNode profile() {
             return profile;
+        }
+
+        public CravingIntent cravingIntent() {
+            return cravingIntent;
         }
 
         public Set<String> seenDishIds() {

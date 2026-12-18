@@ -7,13 +7,16 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.example.fanfan.common.ApiException;
 import org.example.fanfan.common.RequestAttributeConstants;
 import org.example.fanfan.pojo.LoginUser;
 import org.example.fanfan.service.MenuSubmissionService;
 import org.example.fanfan.service.SubmitAdminGuard;
+import org.example.fanfan.service.SubmitLockService;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -33,14 +36,18 @@ public class MenuSubmissionController {
     private final MenuSubmissionService submissionService;
     private final SubmitAdminGuard adminGuard;
     private final String databaseKind;
+    private final SubmitLockService lockService;
 
     public MenuSubmissionController(
             MenuSubmissionService submissionService,
             SubmitAdminGuard adminGuard,
+            SubmitLockService lockService,
             @Value("${spring.datasource.driver-class-name}") String driverClassName
+
     ) {
         this.submissionService = submissionService;
         this.adminGuard = adminGuard;
+        this.lockService = lockService;
         this.databaseKind = driverClassName.contains("postgres")
                 ? "postgres"
                 : driverClassName.contains("mysql") ? "mysql"
@@ -67,7 +74,18 @@ public class MenuSubmissionController {
             @RequestAttribute(RequestAttributeConstants.LOGIN_USER) LoginUser user,
             @RequestBody JsonNode body
     ) {
-        return submissionService.submit(user, body);
+        String token = lockService.tryLock(user.id());
+        if (token == null) {
+            throw new ApiException(
+                    HttpStatus.TOO_MANY_REQUESTS,
+                    "上一份菜单还在提交中，请稍后再试"
+            );
+        }
+        try {
+            return submissionService.submit(user, body);
+        } finally {
+            lockService.unlock(user.id(), token);
+        }
     }
 
     @GetMapping("/mine")

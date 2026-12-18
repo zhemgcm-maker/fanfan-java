@@ -4,7 +4,6 @@ import java.net.URI;
 import java.time.Duration;
 import java.util.Iterator;
 import java.util.Map;
-
 import org.example.fanfan.common.ApiException;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
@@ -26,17 +25,20 @@ public class AmapProxyService {
     private final String apiKey;
     private final String baseUrl;
     private final RestClient client;
+    private final AmapCacheService amapCacheService;
 
     public AmapProxyService(
             ObjectMapper objectMapper,
             @Value("${app.amap.base-url}") String baseUrl,
             @Value("${app.amap.api-key:}") String apiKey,
+            AmapCacheService amapCacheService,
             @Value("${app.amap.connect-timeout-seconds}") int connectTimeoutSeconds,
             @Value("${app.amap.read-timeout-seconds}") int readTimeoutSeconds
     ) {
         this.objectMapper = objectMapper;
         this.baseUrl = baseUrl.replaceAll("/+$", "");
         this.apiKey = apiKey == null ? "" : apiKey;
+        this.amapCacheService = amapCacheService;
 
         SimpleClientHttpRequestFactory requestFactory =
                 new SimpleClientHttpRequestFactory();
@@ -60,10 +62,22 @@ public class AmapProxyService {
             throw new ApiException(HttpStatus.BAD_REQUEST, "path 参数不合法");
         }
 
+        JsonNode requestParams = body == null ? null : body.path("params");
+        JsonNode params = requestParams != null && requestParams.isObject()
+                ? requestParams
+                : objectMapper.createObjectNode();
+
+        return amapCacheService.get(
+                path,
+                params,
+                () -> callUpstream(path, params)
+        );
+    }
+    private JsonNode callUpstream(String path, JsonNode params) {
         UriComponentsBuilder builder = UriComponentsBuilder
                 .fromUriString(baseUrl + path)
                 .queryParam("key", apiKey);
-        JsonNode params = body.path("params");
+
         if (params.isObject()) {
             Iterator<Map.Entry<String, JsonNode>> fields = params.fields();
             while (fields.hasNext()) {
@@ -71,6 +85,7 @@ public class AmapProxyService {
                 builder.queryParam(field.getKey(), field.getValue().asText(""));
             }
         }
+
         URI uri = builder.build().encode().toUri();
 
         String raw;

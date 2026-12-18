@@ -4,6 +4,12 @@ server:
 spring:
   application:
     name: fanfan-java-backend
+  data:
+    redis:
+      host: ${REDIS_HOST:127.0.0.1}
+      port: ${REDIS_PORT:6379}
+      database: ${REDIS_DATABASE:0}
+      timeout: 2s
   datasource:
     url: jdbc:mysql://${DB_HOST:127.0.0.1}:${DB_PORT:3306}/${DB_NAME:fanfan_java}?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false
     username: ${DB_USERNAME:fanfan_app}
@@ -30,6 +36,18 @@ app:
   jwt:
     secret: ${JWT_SECRET:fanfan-local-java-dev-secret-2026-change-before-deploy}
     expire-seconds: ${JWT_EXPIRE_SECONDS:604800}
+  cache:
+    settings-ttl-seconds: ${SETTINGS_CACHE_TTL_SECONDS:600}
+    settings-null-ttl-seconds: ${SETTINGS_NULL_CACHE_TTL_SECONDS:60}
+    profile-ttl-seconds: ${PROFILE_CACHE_TTL_SECONDS:600}
+    profile-null-ttl-seconds: ${PROFILE_CACHE_NULL_TTL_SECONDS:60}
+    amap:
+      enabled: ${AMAP_CACHE_ENABLED:true}
+      geo-ttl-seconds: ${AMAP_CACHE_GEO_TTL_SECONDS:604800}
+      around-ttl-seconds: ${AMAP_CACHE_AROUND_TTL_SECONDS:1200}
+      l1-ttl-seconds: ${AMAP_CACHE_L1_TTL_SECONDS:600}
+      l1-max-size: ${AMAP_CACHE_L1_MAX_SIZE:2000}
+
   llm:
     base-url: ${DEEPSEEK_BASE:https://api.deepseek.com/v1}
     api-key: ${DEEPSEEK_API_KEY:}
@@ -40,9 +58,11 @@ app:
     api-key: ${AMAP_API_KEY:}
     connect-timeout-seconds: 8
     read-timeout-seconds: 20
+
   submit:
     daily-max: ${SUBMIT_DAILY_MAX:5}
     per-minute: ${SUBMIT_PER_MINUTE:2}
+    lock-ttl-millis: ${SUBMIT_LOCK_TTL_MILLIS:10000}
     max-images: ${SUBMIT_MAX_IMAGES:5}
     max-image-chars: ${SUBMIT_MAX_IMAGE_CHARS:1500000}
     admin-key: ${SUBMIT_ADMIN_KEY:}

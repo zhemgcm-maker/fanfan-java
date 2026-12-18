@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import org.example.fanfan.pojo.AgentRequest;
+import org.example.fanfan.pojo.CravingIntent;
 import org.example.fanfan.pojo.LoginUser;
 import org.example.fanfan.service.AgentToolService.AgentContext;
 import org.springframework.stereotype.Service;
@@ -24,20 +25,30 @@ public class AgentRunService {
 
     private final LlmProxyService llmProxyService;
     private final AgentToolService toolService;
+    private final CravingIntentService cravingIntentService;
     private final ObjectMapper objectMapper;
 
     public AgentRunService(
             LlmProxyService llmProxyService,
             AgentToolService toolService,
+            CravingIntentService cravingIntentService,
             ObjectMapper objectMapper
     ) {
         this.llmProxyService = llmProxyService;
         this.toolService = toolService;
+        this.cravingIntentService = cravingIntentService;
         this.objectMapper = objectMapper;
     }
 
     public Map<String, Object> run(LoginUser user, AgentRequest request) {
-        AgentContext context = toolService.newContext(user, request);
+        CravingIntent cravingIntent = cravingIntentService.resolve(
+                request.getCravingText()
+        );
+        AgentContext context = toolService.newContext(
+                user,
+                request,
+                cravingIntent
+        );
         if (!llmProxyService.isConfigured()) {
             return fallbackResult(
                     context,
@@ -49,7 +60,7 @@ public class AgentRunService {
         ArrayNode messages = objectMapper.createArrayNode();
         messages.addObject()
                 .put("role", "system")
-                .put("content", systemPrompt(request, tools));
+                .put("content", systemPrompt(request, tools, cravingIntent));
         messages.addObject()
                 .put("role", "user")
                 .put("content", objectMapper.valueToTree(request).toString());
@@ -205,6 +216,7 @@ public class AgentRunService {
             error.put("ok", false);
             error.put("error", plan.get("error"));
             error.put("notice", notice);
+            error.put("cravingIntent", context.cravingIntent().toMap());
             error.put("trace", context.trace());
             return error;
         }
@@ -233,12 +245,17 @@ public class AgentRunService {
         response.put("perPerson", plan.get("perPerson"));
         response.put("reason", plan.getOrDefault("reason", ""));
         response.put("anchorDishId", plan.getOrDefault("anchorDishId", ""));
+        response.put("cravingIntent", context.cravingIntent().toMap());
         response.put("ranking", toolService.ranking(context, plan));
         response.put("trace", trace);
         return response;
     }
 
-    private String systemPrompt(AgentRequest request, ArrayNode tools) {
+    private String systemPrompt(
+            AgentRequest request,
+            ArrayNode tools,
+            CravingIntent cravingIntent
+    ) {
         return """
                 你是饭饭的餐饮决策 Agent。你必须通过工具获取事实，不能编造店铺或菜品。
                 工作顺序通常是：
@@ -255,8 +272,15 @@ public class AgentRunService {
                 category=%s
                 budgetPerPerson=%s
                 people=%s
-                cravingTags=%s
-                cravingText=%s
+                用户勾选标签=%s
+                原始今日想吃=%s
+
+                后端已解析的今日想吃意图：
+                query=%s
+                tagsAny=%s
+                excludeTags=%s
+                调用 search_dishes 时优先使用这套结构化意图；
+                不要把原始整句口语直接放进 query。
 
                 可用工具数量：%d。
                 工具调用失败时换条件重试，但总步数最多 14 步。
@@ -270,6 +294,9 @@ public class AgentRunService {
                 request.getPeople(),
                 request.getCravingTags(),
                 request.getCravingText(),
+                cravingIntent.query(),
+                cravingIntent.tagsAny(),
+                cravingIntent.excludeTags(),
                 tools.size()
         );
     }
