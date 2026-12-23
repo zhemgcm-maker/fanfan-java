@@ -12,6 +12,9 @@ public class AgentRequest {
     private String place = "campus";
     private String school = "ncepu-bd";
     private String address = "";
+    private Double originLng;
+    private Double originLat;
+    private String originFormattedAddress = "";
     private String category = "rice";
     private String cravingText = "";
     private Double budgetPerPerson = 60.0;

@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { api } from '../api/client'
 import EmptyState from '../components/EmptyState.vue'
@@ -14,6 +14,14 @@ const running = ref(false)
 const result = ref(null)
 const lastRequest = ref(null)
 const openRank = ref(null)
+const locationSuggestions = ref([])
+const locationLoading = ref(false)
+const locationOpen = ref(false)
+const locationError = ref('')
+const cityLandmarks = ref([])
+const landmarkLoading = ref(false)
+const landmarkError = ref('')
+const selectedLandmarkId = ref('')
 
 const form = reactive({
   tier: '',
@@ -26,8 +34,15 @@ const form = reactive({
   school: 'ncepu-bd',
   city: 'baoding',
   address: '华北电力大学（保定）',
+  originLng: null,
+  originLat: null,
+  originFormattedAddress: '',
   spiceMax: 2
 })
+
+let locationSearchTimer = null
+let locationRequestSerial = 0
+let landmarkRequestSerial = 0
 
 const places = [
   { id: 'campus', icon: '🏫', label: '校内食堂（华电二校区）' },
@@ -42,6 +57,11 @@ const categories = computed(() => meta.value?.categories || [])
 const schools = computed(() => meta.value?.schools || [])
 const cities = computed(() => meta.value?.cities || [])
 const spiceLevels = computed(() => meta.value?.spiceLevels || [])
+const currentCityName = computed(
+  () =>
+    cities.value.find((city) => city.id === form.city)?.name ||
+    (form.city === 'baoding' ? '保定' : form.city)
+)
 const cravingTags = computed(
   () => meta.value?.cravingTags?.[form.category] || []
 )
@@ -50,6 +70,11 @@ const currentTier = computed(
 )
 const selectedSchool = computed(
   () => schools.value.find((item) => item.id === form.school) || null
+)
+const hasSelectedLocation = computed(
+  () =>
+    Number.isFinite(form.originLng) &&
+    Number.isFinite(form.originLat)
 )
 
 const tableCap = computed(() => Math.round(form.budgetPerPerson * form.people))
@@ -79,10 +104,36 @@ watch(
 
 watch(
   () => form.place,
-  (place) => {
+  (place, previousPlace) => {
     if (place === 'campus') {
       form.address = selectedSchool.value?.name || '华北电力大学（保定）'
+      clearLocationSelection()
+    } else if (previousPlace === 'campus') {
+      clearLocationSelection(true)
     }
+  }
+)
+
+watch(selectedSchool, (school) => {
+  if (form.place === 'campus' && school) {
+    form.address = school.name
+  }
+})
+
+watch(
+  () => form.city,
+  (city) => {
+    if (form.place === 'campus') {
+      loadCityLandmarks(city)
+      return
+    }
+    const currentQuery = form.address
+    clearLocationSelection()
+    if (currentQuery.trim()) {
+      form.address = currentQuery
+      scheduleLocationSearch(currentQuery)
+    }
+    loadCityLandmarks(city)
   }
 )
 
@@ -105,7 +156,16 @@ watch(
 )
 
 onMounted(async () => {
+  loadCityLandmarks(form.city)
   await loadMeta().catch((error) => notify(error.message, 'error'))
+})
+
+onBeforeUnmount(() => {
+  locationRequestSerial += 1
+  landmarkRequestSerial += 1
+  if (locationSearchTimer) {
+    window.clearTimeout(locationSearchTimer)
+  }
 })
 
 function chooseTier(tier) {
@@ -128,6 +188,9 @@ function buildPayload() {
     place: form.place,
     school: form.school,
     address: form.address.trim(),
+    originLng: form.originLng,
+    originLat: form.originLat,
+    originFormattedAddress: form.originFormattedAddress.trim(),
     category: form.category,
     cravingText: form.cravingText.trim(),
     budgetPerPerson: Number(form.budgetPerPerson),
@@ -137,6 +200,161 @@ function buildPayload() {
     avoidDishIds: [],
     avoidShopIds: []
   }
+}
+
+function clearLocationSelection(clearAddress = false) {
+  form.originLng = null
+  form.originLat = null
+  form.originFormattedAddress = ''
+  selectedLandmarkId.value = ''
+  locationSuggestions.value = []
+  locationError.value = ''
+  locationLoading.value = false
+  locationOpen.value = false
+  locationRequestSerial += 1
+  if (locationSearchTimer) {
+    window.clearTimeout(locationSearchTimer)
+    locationSearchTimer = null
+  }
+  if (clearAddress) {
+    form.address = ''
+  }
+}
+
+function onLocationInput(event) {
+  form.address = event.target.value
+  form.originLng = null
+  form.originLat = null
+  form.originFormattedAddress = ''
+  selectedLandmarkId.value = ''
+  locationSuggestions.value = []
+  locationError.value = ''
+  locationOpen.value = true
+  scheduleLocationSearch(form.address)
+}
+
+function onLocationFocus() {
+  if (locationSuggestions.value.length) {
+    locationOpen.value = true
+  } else if (form.address.trim().length >= 2) {
+    scheduleLocationSearch(form.address)
+  }
+}
+
+function onLocationBlur() {
+  window.setTimeout(() => {
+    locationOpen.value = false
+  }, 120)
+}
+
+function scheduleLocationSearch(value) {
+  if (locationSearchTimer) {
+    window.clearTimeout(locationSearchTimer)
+  }
+  locationRequestSerial += 1
+  const serial = locationRequestSerial
+  const query = value.trim()
+  locationLoading.value = false
+  locationSuggestions.value = []
+
+  if (Array.from(query).length < 2) {
+    locationError.value = query
+      ? '请再输入至少 1 个字，饭饭才能匹配真实地点'
+      : ''
+    return
+  }
+  if (!session.token) {
+    locationError.value = '登录后才能搜索并定位真实地址'
+    return
+  }
+
+  locationSearchTimer = window.setTimeout(() => {
+    searchLocations(query, serial)
+  }, 350)
+}
+
+async function searchLocations(query, serial) {
+  locationLoading.value = true
+  locationError.value = ''
+  try {
+    const payload = await api.get(
+      `/location/suggestions?query=${encodeURIComponent(query)}&city=${encodeURIComponent(form.city)}`,
+      { timeout: 12000 }
+    )
+    if (serial !== locationRequestSerial) {
+      return
+    }
+    locationSuggestions.value = payload?.suggestions || []
+    locationOpen.value = true
+    if (!locationSuggestions.value.length) {
+      locationError.value = '没有匹配到可定位的地址，请换一个更完整的名称'
+    }
+  } catch (error) {
+    if (serial !== locationRequestSerial) {
+      return
+    }
+    locationSuggestions.value = []
+    locationError.value = error.message || '地址匹配失败，请稍后再试'
+  } finally {
+    if (serial === locationRequestSerial) {
+      locationLoading.value = false
+    }
+  }
+}
+
+function chooseLocation(suggestion) {
+  form.address = suggestion.name
+  form.originLng = Number(suggestion.lng)
+  form.originLat = Number(suggestion.lat)
+  form.originFormattedAddress =
+    suggestion.fullAddress || suggestion.name
+  selectedLandmarkId.value = ''
+  locationSuggestions.value = []
+  locationError.value = ''
+  locationOpen.value = false
+  locationRequestSerial += 1
+}
+
+async function loadCityLandmarks(city) {
+  landmarkRequestSerial += 1
+  const serial = landmarkRequestSerial
+  const cityCode = city || 'baoding'
+  landmarkLoading.value = true
+  landmarkError.value = ''
+  try {
+    const payload = await api.get(
+      `/location/landmarks?city=${encodeURIComponent(cityCode)}`
+    )
+    if (serial !== landmarkRequestSerial) {
+      return
+    }
+    cityLandmarks.value = payload?.landmarks || []
+  } catch (error) {
+    if (serial !== landmarkRequestSerial) {
+      return
+    }
+    cityLandmarks.value = []
+    landmarkError.value = error.message || '热门地标暂时没有加载出来'
+  } finally {
+    if (serial === landmarkRequestSerial) {
+      landmarkLoading.value = false
+    }
+  }
+}
+
+async function chooseLandmark(landmark) {
+  form.address = landmark.name
+  form.originLng = Number(landmark.lng)
+  form.originLat = Number(landmark.lat)
+  form.originFormattedAddress = landmark.address
+    ? `${landmark.address} · ${landmark.name}`
+    : landmark.name
+  selectedLandmarkId.value = landmark.id
+  locationSuggestions.value = []
+  locationError.value = ''
+  locationOpen.value = false
+  locationRequestSerial += 1
+  await runRecommendation(false)
 }
 
 async function runRecommendation(reroll = false) {
@@ -153,13 +371,31 @@ async function runRecommendation(reroll = false) {
     router.push({ name: 'me', query: { redirect: '/' } })
     return
   }
-  if (form.place !== 'campus' && !form.address.trim()) {
-    notify('请先填写外卖或到店地址', 'error')
+  if (
+    form.place !== 'campus' &&
+    (!form.address.trim() || !hasSelectedLocation.value)
+  ) {
+    notify('请先输入地址，并从匹配结果中选择一个真实地点', 'error')
     return
   }
-  const payload = lastRequest.value && reroll
-    ? { ...lastRequest.value, avoidShopIds: [result.value?.restaurant?.id].filter(Boolean) }
-    : buildPayload()
+  let payload = buildPayload()
+  if (lastRequest.value && reroll) {
+    const avoidShopIds = new Set(lastRequest.value.avoidShopIds || [])
+    const avoidDishIds = new Set(lastRequest.value.avoidDishIds || [])
+    if (result.value?.restaurant?.id) {
+      avoidShopIds.add(result.value.restaurant.id)
+    }
+    for (const item of result.value?.items || []) {
+      if (item.dishId) {
+        avoidDishIds.add(item.dishId)
+      }
+    }
+    payload = {
+      ...lastRequest.value,
+      avoidShopIds: [...avoidShopIds].slice(-12),
+      avoidDishIds: [...avoidDishIds].slice(-18)
+    }
+  }
 
   running.value = true
   try {
@@ -194,6 +430,10 @@ function chooseRanked(entry) {
     perPerson: entry.perPerson,
     reason: entry.reason,
     anchorDishId: entry.anchorDishId,
+    menuEvidence: entry.menuEvidence ?? result.value.menuEvidence,
+    availabilityConfidence:
+      entry.availabilityConfidence ?? result.value.availabilityConfidence,
+    caveat: entry.caveat ?? result.value.caveat,
     ranking: ranking.value.map((item) => ({
       ...item,
       selected: item.rank === entry.rank
@@ -218,7 +458,7 @@ function rankMedal(rank) {
         先选预算档位，再选吃什么类型，剩下的交给 AI：从后端菜品库里过滤忌口、按口味配成一桌菜。
       </p>
       <div class="badges">
-        <span class="badge">📍 {{ form.city === 'baoding' ? '保定' : form.city }}</span>
+        <span class="badge">📍 {{ currentCityName }}</span>
         <span class="badge">🌐 外卖送到 / 到店堂食</span>
         <span class="badge">🧠 后端 AI</span>
         <span class="badge">📚 {{ catalogState.dishCount || '—' }} 道菜</span>
@@ -401,14 +641,94 @@ function rankMedal(rank) {
           这所学校还没有录入档口。饭饭会如实返回搜不到，不会借用其他学校的数据。
         </p>
 
-        <label v-if="form.place !== 'campus'" class="field-block">
-          <span>{{ form.place === 'takeout' ? '送达地址' : '到店位置' }}</span>
+        <div v-if="form.place !== 'campus'" class="field-block location-picker">
+          <label for="destination-location" class="location-label">
+            {{ form.place === 'takeout' ? '送达地址' : '到店位置' }}
+          </label>
           <input
-            v-model="form.address"
-            type="text"
-            placeholder="例：华北电力大学二校区南门"
+            id="destination-location"
+            :value="form.address"
+            type="search"
+            autocomplete="off"
+            placeholder="输入地址或地点，例如：华电二校区南门"
+            @input="onLocationInput"
+            @focus="onLocationFocus"
+            @blur="onLocationBlur"
           />
-        </label>
+          <p v-if="locationLoading" class="location-hint loading">
+            正在匹配高德真实地点…
+          </p>
+          <p v-else-if="locationError" class="location-hint error">
+            {{ locationError }}
+          </p>
+          <p v-else-if="hasSelectedLocation" class="location-hint selected">
+            📍 已定位：{{ form.originFormattedAddress || form.address }}
+            <span>{{ form.originLng.toFixed(6) }}, {{ form.originLat.toFixed(6) }}</span>
+          </p>
+          <p v-else class="location-hint">
+            输入至少 2 个字，会自动匹配几个真实地点供你选择。
+          </p>
+
+          <div
+            v-if="locationOpen && locationSuggestions.length"
+            class="location-suggestions"
+            role="listbox"
+            aria-label="地址候选项"
+          >
+            <button
+              v-for="suggestion in locationSuggestions"
+              :key="`${suggestion.id}-${suggestion.location}`"
+              type="button"
+              class="location-suggestion"
+              role="option"
+              @mousedown.prevent="chooseLocation(suggestion)"
+            >
+              <span class="location-pin">📍</span>
+              <span class="location-copy">
+                <strong>{{ suggestion.name }}</strong>
+                <small>{{ suggestion.fullAddress || suggestion.location }}</small>
+              </span>
+              <span class="location-coordinate">
+                {{ Number(suggestion.lng).toFixed(4) }},
+                {{ Number(suggestion.lat).toFixed(4) }}
+              </span>
+            </button>
+          </div>
+        </div>
+
+        <section
+          v-if="form.place !== 'campus'"
+          class="landmark-section"
+          aria-labelledby="landmark-title"
+        >
+          <div class="landmark-heading">
+            <strong id="landmark-title">
+              {{ currentCityName }}热门地标
+            </strong>
+            <span>点击后直接推荐周边店铺</span>
+          </div>
+          <p v-if="landmarkLoading" class="landmark-state">
+            正在读取城市地标…
+          </p>
+          <p v-else-if="landmarkError" class="landmark-state error">
+            {{ landmarkError }}
+          </p>
+          <div v-else class="landmark-grid">
+            <button
+              v-for="landmark in cityLandmarks"
+              :key="landmark.id"
+              type="button"
+              class="landmark-button"
+              :class="{ active: selectedLandmarkId === landmark.id }"
+              :disabled="running"
+              @click="chooseLandmark(landmark)"
+            >
+              <span>📍</span>
+              <strong>{{ landmark.name }}</strong>
+              <small>{{ landmark.address }}</small>
+            </button>
+          </div>
+        </section>
       </section>
 
       <div v-if="!result" class="home-action-bar">
@@ -462,16 +782,35 @@ function rankMedal(rank) {
               <span class="role-dot" :data-role="item.role" />
               <div>
                 <strong>{{ item.name }}</strong>
-                <p>{{ item.desc || '来自这家店的已录入菜单' }}</p>
+                <p>
+                  {{
+                    item.desc ||
+                    (result.menuEvidence === 'uncollected'
+                      ? '菜单未采集，为 AI 根据店铺类型推测的菜品'
+                      : '来自这家店的已录入菜单')
+                  }}
+                </p>
               </div>
             </div>
             <div class="dish-price">
-              ¥{{ item.price }}<small v-if="item.qty > 1"> × {{ item.qty }}</small>
+              ¥{{ item.price }}
+              <small v-if="item.qty > 1"> × {{ item.qty }}</small>
+              <small v-if="item.priceEstimated"> · 估算</small>
             </div>
           </article>
         </div>
 
         <p class="result-reason">{{ result.reason || '按预算、口味和真实菜单配好这一桌。' }}</p>
+        <p
+          v-if="
+            result.menuEvidence === 'uncollected' ||
+            result.availabilityConfidence === 'estimated'
+          "
+          class="estimated-note"
+        >
+          <strong>菜单未采集</strong>
+          {{ result.caveat || '菜品供应与价格为 AI 推测，到店前请向商家确认。' }}
+        </p>
 
         <details v-if="result.trace?.length" class="trace-box">
           <summary>查看后端决策过程</summary>

@@ -242,13 +242,35 @@ async function recommendFromChat() {
             <span class="role-dot" :data-role="item.role" />
             <div>
               <strong>{{ item.name }}</strong>
-              <p>{{ item.desc || '来自这家店的真实菜单' }}</p>
+              <p>
+                {{
+                  item.desc ||
+                  (recommendation.menuEvidence === 'uncollected'
+                    ? '菜单未采集，为 AI 根据店铺类型推测的菜品'
+                    : '来自这家店的真实菜单')
+                }}
+              </p>
             </div>
           </div>
-          <div class="dish-price">¥{{ item.price }}</div>
+          <div class="dish-price">
+            ¥{{ item.price }}<small v-if="item.priceEstimated"> · 估算</small>
+          </div>
         </article>
       </div>
       <p class="result-reason">{{ recommendation.reason }}</p>
+      <p
+        v-if="
+          recommendation.menuEvidence === 'uncollected' ||
+          recommendation.availabilityConfidence === 'estimated'
+        "
+        class="estimated-note"
+      >
+        <strong>菜单未采集</strong>
+        {{
+          recommendation.caveat ||
+          '菜品供应与价格为 AI 推测，到店前请向商家确认。'
+        }}
+      </p>
     </section>
 
     <EmptyState

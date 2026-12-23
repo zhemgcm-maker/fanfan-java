@@ -26,6 +26,7 @@ public class WebConfig implements WebMvcConfigurer {
                         "/api/amap",
                         "/api/catalog",
                         "/api/catalog/**",
+                        "/api/location/landmarks",
                         "/api/submit/health",
                         "/api/submit/pending",
                         "/api/submit/review"

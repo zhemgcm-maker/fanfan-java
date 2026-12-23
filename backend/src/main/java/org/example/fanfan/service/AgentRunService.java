@@ -245,6 +245,15 @@ public class AgentRunService {
         response.put("perPerson", plan.get("perPerson"));
         response.put("reason", plan.getOrDefault("reason", ""));
         response.put("anchorDishId", plan.getOrDefault("anchorDishId", ""));
+        response.put(
+                "menuEvidence",
+                plan.getOrDefault("menuEvidence", "collected")
+        );
+        response.put(
+                "availabilityConfidence",
+                plan.getOrDefault("availabilityConfidence", "confirmed")
+        );
+        response.put("caveat", plan.getOrDefault("caveat", ""));
         response.put("cravingIntent", context.cravingIntent().toMap());
         response.put("ranking", toolService.ranking(context, plan));
         response.put("trace", trace);
@@ -258,12 +267,34 @@ public class AgentRunService {
     ) {
         return """
                 你是饭饭的餐饮决策 Agent。你必须通过工具获取事实，不能编造店铺或菜品。
-                工作顺序通常是：
+                工作顺序必须是：
                 1. 先读取用户画像。
-                2. 检索并过滤符合预算、辣度、忌口的菜品。
-                3. 查询能做这些菜的真实店铺。
-                4. 查看店铺菜单，并围绕锚定菜配一桌。
-                5. 最后调用 finalize；店铺和菜品 ID 必须来自本轮工具结果。
+                2. 调用 plan_tables，一次生成多套不同主菜、不同菜系、不同配菜的
+                   完整桌型。每套至少两道菜；吃饭必须有主菜和蔬菜配菜，
+                   吃面必须有面类主食和配菜/汤。
+                3. 调用 match_shops_for_tables，把完整桌型匹配到不同店铺。
+                   这一步会返回 plan_id、shop_id 和整桌 dishes。
+                4. 只能围绕匹配结果选择一套完整桌型，不能再用 search_shops、
+                   list_shops_for_dish 围绕一道高分菜去找十几家店。
+                5. 调用 finalize 时必须带上匹配结果里的 plan_id，并原样提交该
+                   桌型的全部 dishes。不能删成一道菜，也不能只换店不换桌型。
+                6. 如果工具返回多套方案，选择时优先满足用户明确想吃的内容，
+                   同时确保不同候选店对应不同主菜和不同完整组合。
+
+                校外高德店铺通常没有采集到真实菜单。
+                当工具结果里 menuEvidence=uncollected 时：
+                - 不要把 menu 为空或菜单少当成店铺不提供这些菜，也不要因此淘汰该店。
+                - 可以结合店名、cuisine/type、距离、评分，以及用户想吃的内容，
+                  判断这家店大概率能不能做候选菜。
+                - 只提交工具真实返回过的 dish_id；不要把推测说成已核实。
+                - 推荐理由要明确体现“菜单未采集，按店铺类型推测，价格仅供参考”。
+                - 只有当店铺类型与需求明显冲突时才淘汰。
+
+                当请求包含 avoidShopIds 或 avoidDishIds 时，这是用户点击
+                “重新推荐”后形成的排除名单：
+                - 不得再次推荐名单里的店铺或菜品。
+                - plan_tables 与 match_shops_for_tables 已经会排除这些内容；
+                  你必须从工具新返回的桌型中选择，不能自行恢复旧桌型。
 
                 当前请求：
                 city=%s

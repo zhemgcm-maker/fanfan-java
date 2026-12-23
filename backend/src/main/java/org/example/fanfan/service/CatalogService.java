@@ -32,6 +32,7 @@ public class CatalogService {
     private final List<ShopItem> shops = new ArrayList<>();
     private final Map<String, DishItem> dishById = new HashMap<>();
     private final Map<String, ShopItem> shopById = new HashMap<>();
+    private final Map<String, ShopItem> shopByAmapId = new HashMap<>();
     private final Map<String, List<ShopItem>> shopsByDishId = new HashMap<>();
 
     public CatalogService(
@@ -47,6 +48,7 @@ public class CatalogService {
         shops.clear();
         dishById.clear();
         shopById.clear();
+        shopByAmapId.clear();
         shopsByDishId.clear();
 
         for (DishDbRow row : catalogDbMapper.findAllDishes()) {
@@ -109,6 +111,9 @@ public class CatalogService {
         }
         for (ShopItem shop : shops) {
             shopById.put(shop.id(), shop);
+            if (shop.amapId() != null && !shop.amapId().isBlank()) {
+                shopByAmapId.put(shop.amapId(), shop);
+            }
             for (MenuEntry entry : safe(shop.menu())) {
                 if (entry.dishId() != null && !entry.dishId().isBlank()) {
                     shopsByDishId.computeIfAbsent(
@@ -140,6 +145,13 @@ public class CatalogService {
 
     public ShopItem shop(String id) {
         return shopById.get(id);
+    }
+
+    public ShopItem shopByAmapId(String amapId) {
+        if (amapId == null || amapId.isBlank()) {
+            return null;
+        }
+        return shopByAmapId.get(amapId);
     }
 
     public List<DishItem> allDishes() {

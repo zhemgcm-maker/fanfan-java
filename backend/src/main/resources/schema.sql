@@ -79,6 +79,20 @@ CREATE TABLE IF NOT EXISTS shop_menu_items (
     INDEX idx_shop_menu_dish (dish_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+CREATE TABLE IF NOT EXISTS city_landmarks (
+    id VARCHAR(64) PRIMARY KEY,
+    city VARCHAR(40) NOT NULL,
+    name VARCHAR(120) NOT NULL,
+    address VARCHAR(200) NOT NULL DEFAULT '',
+    amap_id VARCHAR(80),
+    lng DECIMAL(10, 6) NOT NULL,
+    lat DECIMAL(10, 6) NOT NULL,
+    sort_order INT NOT NULL DEFAULT 0,
+    updated_at BIGINT NOT NULL,
+    UNIQUE KEY uk_city_landmarks_city_name (city, name),
+    INDEX idx_city_landmarks_city_order (city, sort_order)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
 CREATE TABLE IF NOT EXISTS agent_runs (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
     user_id VARCHAR(64) NOT NULL,
