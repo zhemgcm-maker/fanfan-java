@@ -26,13 +26,16 @@ public class AmapLocationService {
     private static final int MAX_SUGGESTIONS = 6;
 
     private final AmapProxyService amapProxyService;
+    private final CatalogService catalogService;
     private final ObjectMapper objectMapper;
 
     public AmapLocationService(
             AmapProxyService amapProxyService,
+            CatalogService catalogService,
             ObjectMapper objectMapper
     ) {
         this.amapProxyService = amapProxyService;
+        this.catalogService = catalogService;
         this.objectMapper = objectMapper;
     }
 
@@ -138,6 +141,12 @@ public class AmapLocationService {
         item.put("lat", coordinates.lat());
         item.put("location", coordinateText(coordinates));
         item.put("source", "amap-tip");
+        CatalogService.ShopItem localShop =
+                catalogService.shopByAmapId(
+                        tip.path("id").asText("")
+                );
+        item.put("localShopId", localShop == null ? "" : localShop.id());
+        item.put("menuCollected", localShop != null);
         suggestions.add(item);
     }
 

@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 
 import org.example.fanfan.common.ApiException;
+import org.example.fanfan.service.CatalogService.ShopItem;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
@@ -24,19 +25,25 @@ class AmapLocationServiceTest {
 
     private final ObjectMapper objectMapper = new ObjectMapper();
     private AmapProxyService amapProxyService;
+    private CatalogService catalogService;
     private AmapLocationService locationService;
 
     @BeforeEach
     void setUp() {
         amapProxyService = mock(AmapProxyService.class);
+        catalogService = mock(CatalogService.class);
         locationService = new AmapLocationService(
                 amapProxyService,
+                catalogService,
                 objectMapper
         );
     }
 
     @Test
     void shouldReturnOnlyAddressCandidatesWithCoordinates() throws Exception {
+        ShopItem localShop = mock(ShopItem.class);
+        when(localShop.id()).thenReturn("local-chuanxiangyuan");
+        when(catalogService.shopByAmapId("B001")).thenReturn(localShop);
         JsonNode tips = objectMapper.readTree("""
                 {
                   "status": "1",
@@ -85,6 +92,8 @@ class AmapLocationServiceTest {
         assertEquals("华北电力大学二校区南门", suggestions.get(0).get("name"));
         assertEquals(115.514425, suggestions.get(0).get("lng"));
         assertEquals(38.885725, suggestions.get(0).get("lat"));
+        assertEquals("local-chuanxiangyuan", suggestions.get(0).get("localShopId"));
+        assertEquals(true, suggestions.get(0).get("menuCollected"));
         assertTrue(
                 String.valueOf(suggestions.get(0).get("fullAddress"))
                         .contains("河北省保定市莲池区")

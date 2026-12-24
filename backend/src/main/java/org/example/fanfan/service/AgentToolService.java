@@ -451,7 +451,7 @@ public class AgentToolService {
                 break;
             }
             String shopId = String.valueOf(shopResult.get("id"));
-            if (!usedShopIds.add(shopId)) {
+            if (usedShopIds.contains(shopId)) {
                 continue;
             }
             if (Boolean.TRUE.equals(shopResult.get("menuCollected"))) {
@@ -460,6 +460,7 @@ public class AgentToolService {
                         shopResult,
                         context
                 )) {
+                    usedShopIds.add(shopId);
                     added++;
                 }
                 continue;
@@ -499,6 +500,7 @@ public class AgentToolService {
             if (anchor == null) {
                 continue;
             }
+            usedShopIds.add(shopId);
             context.externalShops.putIfAbsent(shopId, storedShop);
             context.seenShopIds.add(shopId);
             context.matchedPlans.add(scorePlan(
@@ -605,13 +607,14 @@ public class AgentToolService {
                     || added >= perPlanLimit) {
                 break;
             }
-            if (!usedShopIds.add(shop.id())) {
+            if (usedShopIds.contains(shop.id())) {
                 continue;
             }
             Map<String, Object> combo = buildCombo(shop, anchor, context);
             if (!Boolean.TRUE.equals(combo.get("ok"))) {
                 continue;
             }
+            usedShopIds.add(shop.id());
             Map<String, Object> selectedPlan =
                     castMap(combo.get("plan"));
             selectedPlan.put("id", plan.get("id"));
@@ -659,28 +662,712 @@ public class AgentToolService {
         return items;
     }
 
+    private Map<String, Object> findCandidateShopsTool(
+            JsonNode args,
+            AgentContext context
+    ) {
+        int limit = Math.max(1, Math.min(args.path("limit").asInt(10), 20));
+        Map<String, Map<String, Object>> found = new LinkedHashMap<>();
+
+        String targetShopId = resolveTargetShopId(context);
+        if (!targetShopId.isBlank()) {
+            Map<String, Object> target = candidateForTargetShop(
+                    targetShopId,
+                    context
+            );
+            if (target != null) {
+                addCandidate(found, target, context);
+            }
+        } else if ("campus".equals(context.request.getPlace())) {
+            for (ShopItem shop : catalogService.searchShops(
+                    args.path("keyword").asText(""),
+                    context.request.getSchool(),
+                    context.request.getAvoidShopIds(),
+                    limit
+            )) {
+                Map<String, Object> candidate =
+                        candidateFromLocalShop(shop);
+                candidate.put("distanceScore", 12.5);
+                candidate.put("ratingScore", 7.5);
+                addCandidate(found, candidate, context);
+            }
+        } else {
+            String keyword = candidateSearchKeyword(args, context);
+            Map<String, Object> search = amapAgentService.searchRestaurants(
+                    keyword,
+                    context.request,
+                    limit
+            );
+            if (search.containsKey("error")) {
+                return Map.of("error", search.get("error"));
+            }
+            for (Map<String, Object> shop : castList(search.get("shops"))) {
+                Map<String, Object> candidate =
+                        new LinkedHashMap<>(shop);
+                decorateMenuMetadata(candidate);
+                scoreDiscoverySignals(candidate, context);
+                addCandidate(found, candidate, context);
+            }
+        }
+
+        List<Map<String, Object>> candidates =
+                new ArrayList<>(found.values());
+        candidates.sort(Comparator
+                .comparingDouble(
+                        (Map<String, Object> shop) ->
+                                number(shop.get("discoveryScore"))
+                )
+                .reversed()
+                .thenComparingDouble(shop ->
+                        number(shop.get("distanceKm"))
+                ));
+        candidates = candidates.stream().limit(limit).toList();
+
+        context.candidateShops.clear();
+        candidates.forEach((shop) -> context.candidateShops.put(
+                String.valueOf(shop.get("id")),
+                shop
+        ));
+
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("count", candidates.size());
+        response.put("radiusKm", searchRadiusKm(context.request));
+        response.put("targetShopId", targetShopId);
+        response.put("candidates", candidates);
+        if (candidates.isEmpty()) {
+            response.put("error", "当前位置范围内没有找到符合条件的店铺");
+        }
+        return response;
+    }
+
+    private Map<String, Object> planTablesForShopsTool(
+            JsonNode args,
+            AgentContext context
+    ) {
+        if (context.candidateShops.isEmpty()) {
+            findCandidateShopsTool(objectMapper.createObjectNode(), context);
+        }
+        if (context.candidateShops.isEmpty()) {
+            return Map.of("error", "没有候选店铺，请先调用 find_candidate_shops");
+        }
+
+        Set<String> selectedShopIds = new LinkedHashSet<>(
+                stringList(args.path("shop_ids"))
+        );
+        String singleShopId = args.path("shop_id").asText("").trim();
+        if (!singleShopId.isBlank()) {
+            selectedShopIds = new LinkedHashSet<>(List.of(singleShopId));
+        }
+        Set<String> inferredIds = new LinkedHashSet<>(
+                stringList(args.path("inferred_dish_ids"))
+        );
+        int limit = Math.max(1, Math.min(args.path("limit").asInt(10), 20));
+
+        List<ShopItem> collectedShops = new ArrayList<>();
+        List<Map<String, Object>> uncollectedShops = new ArrayList<>();
+        for (Map<String, Object> shop : context.candidateShops.values()) {
+            String shopId = String.valueOf(shop.get("id"));
+            if (!selectedShopIds.isEmpty()
+                    && !selectedShopIds.contains(shopId)) {
+                continue;
+            }
+            ShopItem local = catalogService.shop(shopId);
+            if (Boolean.TRUE.equals(shop.get("menuCollected"))
+                    || local != null) {
+                if (local != null) {
+                    collectedShops.add(local);
+                }
+            } else {
+                uncollectedShops.add(shop);
+            }
+        }
+
+        List<ScoredPlan> plans = new ArrayList<>();
+        for (ShopItem local : collectedShops) {
+            Map<String, Object> shop = context.candidateShops.get(local.id());
+            plans.addAll(planCollectedShop(
+                    shop == null ? candidateFromLocalShop(local) : shop,
+                    local,
+                    context
+            ));
+        }
+        for (Map<String, Object> shop : uncollectedShops) {
+            plans.addAll(planEstimatedShop(
+                    shop,
+                    inferredIds,
+                    context
+            ));
+        }
+
+        plans.sort(Comparator
+                .comparingDouble(ScoredPlan::score)
+                .reversed()
+                .thenComparing(
+                        scored -> evidenceRank(scored.plan()),
+                        Comparator.reverseOrder()
+                ));
+        plans = diversifyByAnchor(plans).stream().limit(limit).toList();
+
+        context.matchedPlans.clear();
+        context.matchedPlans.addAll(plans);
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (ScoredPlan scored : plans) {
+            rows.add(planRow(scored));
+        }
+
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("count", rows.size());
+        response.put("plans", rows);
+        if (rows.isEmpty()) {
+            response.put("error", "这些店铺当前无法按人数、预算和荤素规则组成完整桌型");
+        }
+        return response;
+    }
+
+    private List<ScoredPlan> planCollectedShop(
+            Map<String, Object> candidate,
+            ShopItem localShop,
+            AgentContext context
+    ) {
+        List<ScoredPlan> plans = new ArrayList<>();
+        List<DishItem> anchors = new ArrayList<>();
+        for (MenuEntry entry : safeMenu(localShop)) {
+            DishItem dish = catalogService.dish(entry.dishId());
+            if (dish != null
+                    && !filterReason(dish, context).isBlocked()
+                    && !isAvoidedDish(context, dish.id())) {
+                anchors.add(dish);
+            }
+        }
+        List<DishItem> rankedAnchors = rankedCandidates(anchors, context)
+                .stream()
+                .map(RankedDish::dish)
+                .limit(3)
+                .toList();
+        for (DishItem anchor : rankedAnchors) {
+            Map<String, Object> combo = buildCombo(
+                    localShop,
+                    anchor,
+                    context
+            );
+            if (!Boolean.TRUE.equals(combo.get("ok"))) {
+                continue;
+            }
+            Map<String, Object> plan = castMap(combo.get("plan"));
+            String planId = "shop-plan-" + context.nextPlanNumber++;
+            plan.put("id", planId);
+            plan.put("shop", candidate);
+            plan.put("menuEvidence", "collected");
+            plan.put("availabilityConfidence", "confirmed");
+            plan.put("source", "candidate-collected-menu");
+            plan.put("reason", collectedReason(localShop, anchor));
+            castList(plan.get("items")).forEach(item ->
+                    context.seenDishIds.add(
+                            String.valueOf(item.get("dishId"))
+                    )
+            );
+            context.tablePlans.put(planId, plan);
+            plans.add(scoreCandidateTable(
+                    plan,
+                    candidate,
+                    anchor,
+                    context
+            ));
+        }
+        return plans;
+    }
+
+    private List<ScoredPlan> planEstimatedShop(
+            Map<String, Object> candidate,
+            Set<String> inferredIds,
+            AgentContext context
+    ) {
+        List<DishItem> anchors = inferredAnchors(
+                candidate,
+                inferredIds,
+                context
+        );
+        if (anchors.isEmpty()) {
+            anchors = heuristicAnchorsForShop(candidate, context, 3);
+        }
+        if (anchors.isEmpty()) {
+            return List.of();
+        }
+
+        List<DishItem> pool = poolForEstimatedShop(
+                anchors,
+                inferredIds,
+                context
+        );
+        Map<String, Integer> companionUsage = new HashMap<>();
+        List<ScoredPlan> plans = new ArrayList<>();
+        for (DishItem anchor : anchors.stream().limit(3).toList()) {
+            Map<String, Object> plan = buildTablePlan(
+                    anchor,
+                    pool,
+                    context,
+                    companionUsage
+            );
+            if (plan == null) {
+                continue;
+            }
+            List<Map<String, Object>> estimatedItems =
+                    estimatedPlanItems(plan);
+            plan.put("items", estimatedItems);
+            plan.put("shop", candidate);
+            plan.put("menuEvidence", "uncollected");
+            plan.put("availabilityConfidence", "estimated");
+            plan.put("caveat", EXTERNAL_MENU_CAVEAT);
+            plan.put("source", "candidate-llm-estimate");
+            plan.put("reason", estimatedReason(anchor, candidate));
+            context.tablePlans.put(
+                    String.valueOf(plan.get("id")),
+                    plan
+            );
+            plans.add(scoreCandidateTable(
+                    plan,
+                    candidate,
+                    anchor,
+                    context
+            ));
+        }
+        return plans;
+    }
+
+    private List<DishItem> inferredAnchors(
+            Map<String, Object> candidate,
+            Set<String> inferredIds,
+            AgentContext context
+    ) {
+        if (inferredIds.isEmpty()) {
+            return List.of();
+        }
+        List<DishItem> result = new ArrayList<>();
+        for (String dishId : inferredIds) {
+            DishItem dish = catalogService.dish(dishId);
+            if (dish == null
+                    || isAvoidedDish(context, dishId)
+                    || filterReason(dish, context).isBlocked()) {
+                continue;
+            }
+            if (!isAnchorDish(dish, context.request.getCategory())) {
+                continue;
+            }
+            result.add(dish);
+        }
+        return result.stream()
+                .sorted(Comparator.comparingInt((DishItem dish) ->
+                        shopDishCompatibility(candidate, dish)
+                ).reversed())
+                .limit(4)
+                .toList();
+    }
+
+    private List<DishItem> heuristicAnchorsForShop(
+            Map<String, Object> candidate,
+            AgentContext context,
+            int limit
+    ) {
+        return catalogService.allDishes().stream()
+                .filter(dish -> isAnchorDish(
+                        dish,
+                        context.request.getCategory()
+                ))
+                .filter(dish -> dish.price() <= tableCap(context.request))
+                .filter(dish -> !isAvoidedDish(context, dish.id()))
+                .filter(dish -> !filterReason(dish, context).isBlocked())
+                .sorted(Comparator
+                        .comparingInt((DishItem dish) ->
+                                shopDishCompatibility(candidate, dish)
+                        )
+                        .reversed()
+                        .thenComparing(
+                                DishItem::hot,
+                                Comparator.reverseOrder()
+                        )
+                        .thenComparingDouble(DishItem::price))
+                .limit(Math.max(1, limit))
+                .toList();
+    }
+
+    private List<DishItem> poolForEstimatedShop(
+            List<DishItem> anchors,
+            Set<String> inferredIds,
+            AgentContext context
+    ) {
+        LinkedHashMap<String, DishItem> pool = new LinkedHashMap<>();
+        anchors.forEach(dish -> pool.putIfAbsent(dish.id(), dish));
+        for (String dishId : inferredIds) {
+            DishItem dish = catalogService.dish(dishId);
+            if (dish != null
+                    && !isAvoidedDish(context, dishId)
+                    && !filterReason(dish, context).isBlocked()) {
+                pool.putIfAbsent(dish.id(), dish);
+            }
+        }
+        List<DishItem> supports = catalogService.allDishes().stream()
+                .filter(dish -> List.of(
+                        "side", "soup", "staple"
+                ).contains(roleOf(dish)))
+                .filter(dish -> dish.price() <= tableCap(context.request))
+                .filter(dish -> !isAvoidedDish(context, dish.id()))
+                .filter(dish -> !filterReason(dish, context).isBlocked())
+                .sorted(Comparator
+                        .comparingInt((DishItem dish) ->
+                                "side".equals(roleOf(dish)) ? 0
+                                        : "soup".equals(roleOf(dish)) ? 1 : 2
+                        )
+                        .thenComparing(
+                                DishItem::hot,
+                                Comparator.reverseOrder()
+                        )
+                        .thenComparingDouble(DishItem::price))
+                .limit(18)
+                .toList();
+        supports.forEach(dish -> pool.putIfAbsent(dish.id(), dish));
+        return new ArrayList<>(pool.values());
+    }
+
+    private ScoredPlan scoreCandidateTable(
+            Map<String, Object> plan,
+            Map<String, Object> shop,
+            DishItem anchor,
+            AgentContext context
+    ) {
+        double needScore = clamp(
+                mainDishScore(anchor, context) / 30.0 * 20.0,
+                0.0,
+                20.0
+        );
+        double distanceScore = distanceScore(shop, context.request);
+        double ratingScore = ratingScore(shop);
+        double completeness = clamp(
+                comboBalanceScore(castList(plan.get("items"))),
+                0.0,
+                20.0
+        );
+        double budgetScore = candidateBudgetScore(
+                number(plan.get("total")),
+                tableCap(context.request)
+        );
+        double personalScore = clamp(
+                userRating(context.profile, anchor.id()),
+                0.0,
+                5.0
+        );
+        double score = round(
+                needScore
+                        + distanceScore
+                        + ratingScore
+                        + completeness
+                        + budgetScore
+                        + personalScore
+        );
+
+        List<Map<String, Object>> breakdown = List.of(
+                component("需求匹配", needScore, 20),
+                component("距离", distanceScore, 25),
+                component("高德评分", ratingScore, 15),
+                component("桌型完整", completeness, 20),
+                component("预算契合", budgetScore, 15),
+                component("个人偏好", personalScore, 5)
+        );
+        List<String> reasons = new ArrayList<>();
+        reasons.add("需求匹配 " + round(needScore) + "/20");
+        if (shop.get("distanceKm") instanceof Number) {
+            reasons.add("距离 " + round(number(shop.get("distanceKm"))) + "km");
+        }
+        if (number(shop.get("rating")) > 0) {
+            reasons.add("高德评分 " + round(number(shop.get("rating"))));
+        }
+        reasons.add("整桌预算 ¥" + round(number(plan.get("total")))
+                + "/¥" + round(tableCap(context.request)));
+        reasons.add("collected".equals(plan.get("menuEvidence"))
+                ? "使用本地已采集菜单"
+                : "未采集菜单，按店铺属性推测");
+
+        return new ScoredPlan(
+                plan,
+                String.valueOf(shop.get("id")),
+                score,
+                breakdown,
+                reasons,
+                false
+        );
+    }
+
+    private double distanceScore(
+            Map<String, Object> shop,
+            AgentRequest request
+    ) {
+        if (!(shop.get("distanceKm") instanceof Number)) {
+            return 12.5;
+        }
+        double distance = Math.max(0.0, number(shop.get("distanceKm")));
+        double radius = searchRadiusKm(request);
+        double ratio = Math.min(1.0, distance / Math.max(0.1, radius));
+        return round(25.0 * (1.0 - ratio * 0.8));
+    }
+
+    private double ratingScore(Map<String, Object> shop) {
+        double rating = number(shop.get("rating"));
+        if (rating <= 0) {
+            return 7.5;
+        }
+        return round(clamp(rating / 5.0 * 15.0, 0.0, 15.0));
+    }
+
+    private double candidateBudgetScore(double total, double cap) {
+        if (total <= 0 || total > cap) {
+            return 0.0;
+        }
+        double floor = Math.round(cap / 2.0);
+        if (total >= floor) {
+            double fill = cap > floor
+                    ? (total - floor) / (cap - floor)
+                    : 1.0;
+            return round(10.0 + 5.0 * fill);
+        }
+        return round(Math.max(
+                0.0,
+                10.0 - (floor - total) * 0.6
+        ));
+    }
+
+    private Map<String, Object> planRow(ScoredPlan scored) {
+        Map<String, Object> plan = scored.plan();
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("plan_id", plan.get("id"));
+        row.put("shop_id", scored.shopId());
+        row.put("shop", plan.get("shop"));
+        row.put("anchor_dish_id", plan.get("anchorDishId"));
+        row.put("dishes", plan.get("items"));
+        row.put("total", plan.get("total"));
+        row.put("perPerson", plan.get("perPerson"));
+        row.put("reason", String.join("；", scored.reasons()));
+        row.put("score", scored.score());
+        row.put("breakdown", scored.breakdown());
+        row.put(
+                "menuEvidence",
+                plan.getOrDefault("menuEvidence", "collected")
+        );
+        row.put(
+                "availabilityConfidence",
+                plan.getOrDefault("availabilityConfidence", "confirmed")
+        );
+        row.put("caveat", plan.getOrDefault("caveat", ""));
+        return row;
+    }
+
+    private void addCandidate(
+            Map<String, Map<String, Object>> found,
+            Map<String, Object> shop,
+            AgentContext context
+    ) {
+        String id = String.valueOf(shop.get("id"));
+        if (context.request.getAvoidShopIds() != null
+                && context.request.getAvoidShopIds().contains(id)) {
+            return;
+        }
+        found.putIfAbsent(id, shop);
+        if (!"campus".equals(context.request.getPlace())
+                && !Boolean.TRUE.equals(shop.get("menuCollected"))) {
+            context.externalShops.putIfAbsent(
+                    id,
+                    new LinkedHashMap<>(shop)
+            );
+        }
+        context.seenShopIds.add(id);
+    }
+
+    private Map<String, Object> candidateForTargetShop(
+            String shopId,
+            AgentContext context
+    ) {
+        ShopItem local = catalogService.shop(shopId);
+        if (local == null) {
+            return null;
+        }
+        Map<String, Object> candidate = candidateFromLocalShop(local);
+        if (!"campus".equals(context.request.getPlace())) {
+            Map<String, Object> external =
+                    amapAgentService.searchRestaurants(
+                            local.name(),
+                            context.request,
+                            5
+                    );
+            for (Map<String, Object> shop : castList(external.get("shops"))) {
+                if (shopId.equals(String.valueOf(shop.get("id")))) {
+                    candidate = shop;
+                    decorateMenuMetadata(candidate);
+                    break;
+                }
+            }
+        }
+        scoreDiscoverySignals(candidate, context);
+        return candidate;
+    }
+
+    private Map<String, Object> candidateFromLocalShop(ShopItem shop) {
+        Map<String, Object> candidate =
+                new LinkedHashMap<>(catalogService.shopMap(shop));
+        candidate.put("menuCollected", true);
+        candidate.put("menuEvidence", "collected");
+        candidate.put("menuCount", safeMenu(shop).size());
+        return candidate;
+    }
+
+    private void decorateMenuMetadata(Map<String, Object> shop) {
+        List<Map<String, Object>> menu = castList(shop.get("menu"));
+        boolean collected = Boolean.TRUE.equals(shop.get("menuCollected"))
+                || "collected".equals(shop.get("menuEvidence"));
+        shop.put("menuCollected", collected);
+        shop.put("menuEvidence", collected ? "collected" : "uncollected");
+        shop.put("menuCount", menu.size());
+    }
+
+    private void scoreDiscoverySignals(
+            Map<String, Object> shop,
+            AgentContext context
+    ) {
+        double discovery =
+                distanceScore(shop, context.request)
+                        + ratingScore(shop);
+        shop.put("discoveryScore", round(discovery));
+    }
+
+    private String resolveTargetShopId(AgentContext context) {
+        String explicit = context.request.getTargetShopId();
+        if (explicit != null
+                && !explicit.isBlank()
+                && catalogService.shop(explicit.trim()) != null) {
+            return explicit.trim();
+        }
+        String text = nullSafe(context.request.getAddress())
+                + " "
+                + nullSafe(context.request.getCravingText());
+        if (text.isBlank()) {
+            return "";
+        }
+        return catalogService.allShops().stream()
+                .filter(shop -> shop.name() != null
+                        && !shop.name().isBlank()
+                        && text.contains(shop.name()))
+                .max(Comparator.comparingInt(shop ->
+                        shop.name().length()
+                ))
+                .map(ShopItem::id)
+                .orElse("");
+    }
+
+    private String candidateSearchKeyword(
+            JsonNode args,
+            AgentContext context
+    ) {
+        String explicit = args.path("keyword").asText("").trim();
+        if (!explicit.isBlank()) {
+            return explicit;
+        }
+        for (String tag : context.request.getCravingTags()) {
+            String normalized = tag == null ? "" : tag.trim();
+            if (normalized.endsWith("菜")) {
+                return normalized + "馆";
+            }
+            if (List.of("川", "湘", "粤", "鲁", "赣", "闽", "徽")
+                    .contains(normalized)) {
+                return normalized + "菜馆";
+            }
+        }
+        return switch (context.request.getCategory() == null
+                ? ""
+                : context.request.getCategory()) {
+            case "rice" -> "中餐馆";
+            case "noodle" -> "面馆";
+            default -> "餐厅";
+        };
+    }
+
+    private double searchRadiusKm(AgentRequest request) {
+        return "takeout".equals(request.getPlace())
+                || "delivery".equals(request.getPlace())
+                ? 3.2
+                : 4.2;
+    }
+
+    private int shopDishCompatibility(
+            Map<String, Object> shop,
+            DishItem dish
+    ) {
+        String shopText = normalize(
+                String.valueOf(shop.getOrDefault("name", ""))
+                        + " "
+                        + String.valueOf(shop.getOrDefault("cuisine", ""))
+        );
+        String cuisine = normalize(dish.cui());
+        int score = !cuisine.isBlank() && shopText.contains(cuisine)
+                ? 100
+                : 0;
+        String dishText = dishText(dish);
+        if (shopText.contains("川")
+                && (dishText.contains("川") || dishText.contains("辣"))) {
+            score += 30;
+        }
+        if (shopText.contains("湘")
+                && (dishText.contains("湘") || dishText.contains("辣"))) {
+            score += 30;
+        }
+        return score;
+    }
+
+    private boolean isAvoidedDish(AgentContext context, String dishId) {
+        return context.request.getAvoidDishIds() != null
+                && context.request.getAvoidDishIds().contains(dishId);
+    }
+
+    private String collectedReason(ShopItem shop, DishItem anchor) {
+        return "使用「" + shop.name() + "」已采集的真实菜单，以"
+                + anchor.name() + "为主菜并按人数和预算配齐整桌";
+    }
+
+    private String estimatedReason(
+            DishItem anchor,
+            Map<String, Object> shop
+    ) {
+        return "「" + shop.getOrDefault("name", "该店")
+                + "」未采集真实菜单，根据店名、菜系和类型推测供应"
+                + anchor.name() + "，再按荤素、人数和预算配桌";
+    }
+
+    private int evidenceRank(Map<String, Object> plan) {
+        return "collected".equals(plan.get("menuEvidence")) ? 2 : 1;
+    }
+
     public ArrayNode tools() {
         ArrayNode tools = objectMapper.createArrayNode();
         tools.add(function(
-                "plan_tables",
-                "根据用户需求先生成多套彼此不同的完整桌型。每套桌型必须有"
-                        + "不同主菜、菜系和互补配菜，至少两道菜；此工具不找店。",
+                "find_candidate_shops",
+                "先根据用户选择的坐标范围、城市、菜系/口味需求搜索候选店铺。"
+                        + "返回距离、高德评分、人均消费、菜系和菜单采集状态；"
+                        + "如果用户指定了具体店铺则只返回该店。此工具不配菜。",
                 objectSchema(
                         Map.of(
-                                "limit", numberProperty("生成桌型数量，默认 6，最多 8")
+                                "keyword", stringProperty("可选，菜系或餐饮类型关键词"),
+                                "limit", numberProperty("候选店铺数量，默认 10")
                         ),
                         List.of()
                 )
         ));
         tools.add(function(
-                "match_shops_for_tables",
-                "把 plan_tables 生成的完整桌型分别匹配到不同真实店铺。"
-                        + "不同桌型优先绑定不同店铺；校外按菜系搜索并在结果中"
-                        + "返回 plan_id，最终必须按该 plan_id 提交整桌菜。",
+                "plan_tables_for_shops",
+                "针对候选店铺生成并排序完整桌型。已采集菜单的店只能使用真实菜单；"
+                        + "未采集菜单的店可由模型提交猜测的 inferred_dish_ids，"
+                        + "或使用后端启发式推测。返回带 plan_id 的完整桌型。",
                 objectSchema(
                         Map.of(
-                                "plan_ids", arrayProperty("可选，仅匹配这些桌型 ID"),
-                                "limit", numberProperty("最多返回几个店铺匹配，默认 10")
+                                "shop_id", stringProperty("只处理一家店铺"),
+                                "shop_ids", arrayProperty("指定处理哪些候选店铺"),
+                                "inferred_dish_ids", arrayProperty("模型根据店铺属性猜测的菜品 ID"),
+                                "limit", numberProperty("最多返回的桌型数量，默认 10")
                         ),
                         List.of()
                 )
@@ -754,12 +1441,12 @@ public class AgentToolService {
                 objectSchema(
                         Map.of(
                                 "shop_id", stringProperty("店铺 ID"),
-                                "plan_id", stringProperty("来自 match_shops_for_tables 的桌型 ID"),
+                                "plan_id", stringProperty("plan_tables_for_shops 返回的桌型 ID"),
                                 "anchor_dish_id", stringProperty("锚定主菜 ID"),
-                                "dishes", arrayProperty("整桌菜品，每项包含 dish_id 和 role"),
+                                "dishes", arrayProperty("可选；不传时由后端按 plan_id 自动带出完整菜品"),
                                 "reason", stringProperty("推荐理由")
                         ),
-                        List.of("plan_id", "shop_id", "dishes", "reason")
+                        List.of("plan_id", "reason")
                 )
         ));
         return tools;
@@ -771,6 +1458,10 @@ public class AgentToolService {
             AgentContext context
     ) {
         return switch (name == null ? "" : name) {
+            case "find_candidate_shops" ->
+                    findCandidateShopsTool(args, context);
+            case "plan_tables_for_shops" ->
+                    planTablesForShopsTool(args, context);
             case "plan_tables" -> planTablesTool(args, context);
             case "match_shops_for_tables" ->
                     matchShopsForTablesTool(args, context);
@@ -791,16 +1482,21 @@ public class AgentToolService {
     }
 
     public Map<String, Object> fallback(AgentContext context) {
-        planTablesTool(objectMapper.createObjectNode(), context);
-        ObjectNode matchArgs = objectMapper.createObjectNode();
-        matchArgs.put("limit", 10);
-        Map<String, Object> matches =
-                matchShopsForTablesTool(matchArgs, context);
-        if (matches.containsKey("error")
-                && castList(matches.get("matches")).isEmpty()) {
-            return Map.of("error", matches.get("error"));
+        Map<String, Object> candidates = findCandidateShopsTool(
+                objectMapper.createObjectNode(),
+                context
+        );
+        if (candidates.containsKey("error")) {
+            return Map.of("error", candidates.get("error"));
         }
-        return topRankedPlan(context, "桌型规划与店铺匹配完成");
+        Map<String, Object> plans = planTablesForShopsTool(
+                objectMapper.createObjectNode(),
+                context
+        );
+        if (plans.containsKey("error") && context.matchedPlans.isEmpty()) {
+            return Map.of("error", plans.get("error"));
+        }
+        return topRankedPlan(context, "位置找店、单店配桌与排序完成");
     }
 
     /**
@@ -1303,17 +1999,24 @@ public class AgentToolService {
         plan.put("perPerson", top.get("perPerson"));
         plan.put("anchorDishId", top.get("anchorDishId"));
         boolean external = !"campus".equals(context.request.getPlace());
+        plan.put("reason", top.getOrDefault("reason", !external
+                ? "根据预算、口味、忌口和店铺菜单自动配成这一桌"
+                : "根据高德周边店铺、预算和口味生成推荐"));
         plan.put(
-                "reason",
-                !external
-                        ? "根据预算、口味、忌口和店铺菜单自动配成这一桌"
-                        : "根据高德周边店铺、预算和口味生成保守推荐"
+                "menuEvidence",
+                top.getOrDefault(
+                        "menuEvidence",
+                        external ? "uncollected" : "collected"
+                )
         );
-        if (external) {
-            plan.put("menuEvidence", "uncollected");
-            plan.put("availabilityConfidence", "estimated");
-            plan.put("caveat", EXTERNAL_MENU_CAVEAT);
-        }
+        plan.put(
+                "availabilityConfidence",
+                top.getOrDefault(
+                        "availabilityConfidence",
+                        external ? "estimated" : "confirmed"
+                )
+        );
+        plan.put("caveat", top.getOrDefault("caveat", ""));
         context.finalized = plan;
         context.seenDishIds.add(String.valueOf(top.get("anchorDishId")));
         String shopId = String.valueOf(castMap(top.get("restaurant")).get("id"));
@@ -1796,6 +2499,7 @@ public class AgentToolService {
     }
 
     private Map<String, Object> finalizePlan(JsonNode args, AgentContext context) {
+        args = expandFinalizeFromPlan(args, context);
         String shopId = args.path("shop_id").asText("");
         String anchorId = args.path("anchor_dish_id").asText("");
         Map<String, Object> externalShop = context.externalShops().get(shopId);
@@ -1880,8 +2584,65 @@ public class AgentToolService {
         plan.put("perPerson", round(total / people(context.request)));
         plan.put("reason", args.path("reason").asText(""));
         plan.put("anchorDishId", anchorId);
+        plan.put("menuEvidence", "collected");
+        plan.put("availabilityConfidence", "confirmed");
         context.finalized = plan;
         return Map.of("ok", true, "plan", plan);
+    }
+
+    private JsonNode expandFinalizeFromPlan(
+            JsonNode args,
+            AgentContext context
+    ) {
+        String planId = args.path("plan_id").asText("");
+        if (planId.isBlank()
+                || args.path("dishes").isArray()
+                && !args.path("dishes").isEmpty()) {
+            return args;
+        }
+        Map<String, Object> planned = context.tablePlans.get(planId);
+        if (planned == null) {
+            return args;
+        }
+        ObjectNode expanded = objectMapper.createObjectNode();
+        expanded.put("plan_id", planId);
+        expanded.put(
+                "shop_id",
+                args.path("shop_id").asText(
+                        String.valueOf(castMap(planned.get("shop")).get("id"))
+                )
+        );
+        expanded.put(
+                "anchor_dish_id",
+                args.path("anchor_dish_id").asText(
+                        String.valueOf(
+                                planned.getOrDefault("anchorDishId", "")
+                        )
+                )
+        );
+        expanded.put(
+                "reason",
+                args.path("reason").asText(
+                        String.valueOf(planned.getOrDefault("reason", ""))
+                )
+        );
+        ArrayNode dishes = expanded.putArray("dishes");
+        for (Map<String, Object> item : castList(planned.get("items"))) {
+            dishes.addObject()
+                    .put(
+                            "dish_id",
+                            String.valueOf(item.get("dishId"))
+                    )
+                    .put(
+                            "role",
+                            String.valueOf(item.get("role"))
+                    )
+                    .put(
+                            "qty",
+                            Math.max(1, (int) number(item.get("qty")))
+                    );
+        }
+        return expanded;
     }
 
     private String validatePlannedSelection(
@@ -2447,6 +3208,8 @@ public class AgentToolService {
         private final Set<String> seenShopIds = new LinkedHashSet<>();
         private final Map<String, Map<String, Object>> externalShops =
                 new LinkedHashMap<>();
+        private final Map<String, Map<String, Object>> candidateShops =
+                new LinkedHashMap<>();
         private final Map<String, Map<String, Object>> tablePlans =
                 new LinkedHashMap<>();
         private final List<ScoredPlan> matchedPlans = new ArrayList<>();
@@ -2496,6 +3259,10 @@ public class AgentToolService {
 
         public Map<String, Map<String, Object>> externalShops() {
             return externalShops;
+        }
+
+        public Map<String, Map<String, Object>> candidateShops() {
+            return candidateShops;
         }
 
         public Map<String, Map<String, Object>> tablePlans() {

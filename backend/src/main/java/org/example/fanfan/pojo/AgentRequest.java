@@ -15,6 +15,7 @@ public class AgentRequest {
     private Double originLng;
     private Double originLat;
     private String originFormattedAddress = "";
+    private String targetShopId = "";
     private String category = "rice";
     private String cravingText = "";
     private Double budgetPerPerson = 60.0;

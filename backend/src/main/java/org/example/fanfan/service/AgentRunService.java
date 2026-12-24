@@ -269,17 +269,26 @@ public class AgentRunService {
                 你是饭饭的餐饮决策 Agent。你必须通过工具获取事实，不能编造店铺或菜品。
                 工作顺序必须是：
                 1. 先读取用户画像。
-                2. 调用 plan_tables，一次生成多套不同主菜、不同菜系、不同配菜的
-                   完整桌型。每套至少两道菜；吃饭必须有主菜和蔬菜配菜，
-                   吃面必须有面类主食和配菜/汤。
-                3. 调用 match_shops_for_tables，把完整桌型匹配到不同店铺。
-                   这一步会返回 plan_id、shop_id 和整桌 dishes。
-                4. 只能围绕匹配结果选择一套完整桌型，不能再用 search_shops、
-                   list_shops_for_dish 围绕一道高分菜去找十几家店。
-                5. 调用 finalize 时必须带上匹配结果里的 plan_id，并原样提交该
-                   桌型的全部 dishes。不能删成一道菜，也不能只换店不换桌型。
-                6. 如果工具返回多套方案，选择时优先满足用户明确想吃的内容，
-                   同时确保不同候选店对应不同主菜和不同完整组合。
+                2. 调用 find_candidate_shops，先按已选坐标的搜索范围找真实店铺。
+                   这一步会返回距离、高德评分、人均、菜系和 menuCollected。
+                3. 对菜单已采集的店，调用 plan_tables_for_shops 并传 shop_id；
+                   后端会只用该店真实菜单配桌。
+                4. 对未采集菜单的店，可以结合店名、菜系、高德类型、距离、评分
+                   和用户需求，先从 search_dishes 返回的真实菜品中挑选 3～8 个
+                   该店大概率提供的菜，再把 dish_id 放进 plan_tables_for_shops
+                   的 inferred_dish_ids，并传对应 shop_id。
+                5. 优先处理排名靠前的 3～4 家候选店。plan_tables_for_shops
+                   会按需求、距离、高德评分、荤素完整度、预算和个人偏好排序。
+                6. 选择排名最优的一套完整桌型，调用 finalize；必须携带该桌型的
+                   plan_id，并原样提交全部 dishes。不能删成一道菜。
+
+                如果请求带有 targetShopId，或用户明确说出了某家已采集店名：
+                - 只能推荐该店，不得换到附近其他店铺。
+                - 必须从该店真实菜单配一桌完整菜。
+
+                吃饭必须有主菜/肉菜和蔬菜配菜；吃面必须有面类主食和配菜/汤。
+                人数较多时要增加荤菜和蔬菜数量；整桌金额不得超过
+                budgetPerPerson × people。
 
                 校外高德店铺通常没有采集到真实菜单。
                 当工具结果里 menuEvidence=uncollected 时：
@@ -293,8 +302,7 @@ public class AgentRunService {
                 当请求包含 avoidShopIds 或 avoidDishIds 时，这是用户点击
                 “重新推荐”后形成的排除名单：
                 - 不得再次推荐名单里的店铺或菜品。
-                - plan_tables 与 match_shops_for_tables 已经会排除这些内容；
-                  你必须从工具新返回的桌型中选择，不能自行恢复旧桌型。
+                - 新工具已经会排除这些内容，不能自行恢复旧店、旧主菜或旧桌型。
 
                 当前请求：
                 city=%s
@@ -303,6 +311,7 @@ public class AgentRunService {
                 category=%s
                 budgetPerPerson=%s
                 people=%s
+                targetShopId=%s
                 用户勾选标签=%s
                 原始今日想吃=%s
 
@@ -323,6 +332,7 @@ public class AgentRunService {
                 request.getCategory(),
                 request.getBudgetPerPerson(),
                 request.getPeople(),
+                request.getTargetShopId(),
                 request.getCravingTags(),
                 request.getCravingText(),
                 cravingIntent.query(),

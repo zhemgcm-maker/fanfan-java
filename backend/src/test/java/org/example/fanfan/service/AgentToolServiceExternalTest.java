@@ -15,6 +15,8 @@ import org.example.fanfan.mapper.CatalogDbMapper;
 import org.example.fanfan.pojo.AgentRequest;
 import org.example.fanfan.pojo.DishDbRow;
 import org.example.fanfan.pojo.LoginUser;
+import org.example.fanfan.pojo.ShopDbRow;
+import org.example.fanfan.pojo.ShopMenuDbRow;
 import org.example.fanfan.service.AgentToolService.AgentContext;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -29,22 +31,23 @@ class AgentToolServiceExternalTest {
     private AgentToolService toolService;
     private AmapAgentService amapAgentService;
     private CatalogService catalogService;
+    private CatalogDbMapper catalogDbMapper;
 
     @BeforeEach
     void setUp() {
-        CatalogDbMapper mapper = mock(CatalogDbMapper.class);
-        when(mapper.findAllDishes()).thenReturn(List.of(
+        catalogDbMapper = mock(CatalogDbMapper.class);
+        when(catalogDbMapper.findAllDishes()).thenReturn(List.of(
                 dish("d1", "宫保鸡丁", "rice", "main", 32.0, "[\"鸡\",\"川\"]"),
                 dish("d2", "手撕包菜", "other", "side", 6.0, "[\"蔬菜\",\"素\"]"),
                 dish("d3", "米饭", "other", "staple", 2.0, "[\"主食\"]"),
                 dish("d4", "辣椒炒肉", "rice", "main", 34.0, "[\"猪\",\"湘\"]")
         ));
-        when(mapper.findAllShops()).thenReturn(List.of());
-        when(mapper.findAllMenuItems()).thenReturn(List.of());
+        when(catalogDbMapper.findAllShops()).thenReturn(List.of());
+        when(catalogDbMapper.findAllMenuItems()).thenReturn(List.of());
 
         catalogService = new CatalogService(
                 objectMapper,
-                mapper
+                catalogDbMapper
         );
         catalogService.reload();
         UserDataService userDataService = mock(UserDataService.class);
@@ -380,6 +383,224 @@ class AgentToolServiceExternalTest {
                 .count() >= 2);
     }
 
+    @Test
+    void shouldNotConsumeCollectedShopWhenFirstPlanDoesNotMatch() {
+        ShopDbRow local = new ShopDbRow();
+        local.setId("local-chuanxiangyuan");
+        local.setName("川香苑");
+        local.setCity("baoding");
+        local.setPlace("");
+        local.setCampus("");
+        local.setCanteen("");
+        local.setStall("");
+        local.setFloor("");
+        local.setCuisine("川菜");
+        local.setAvg(45.0);
+        local.setScope("");
+        local.setAmapId("B001");
+        local.setConfidence("");
+        local.setSource("菜单整理录入");
+        local.setCollectedAt("");
+        when(catalogDbMapper.findAllShops()).thenReturn(List.of(local));
+        when(catalogDbMapper.findAllMenuItems()).thenReturn(List.of(
+                menu("local-chuanxiangyuan", "d4", "辣椒炒肉", 34.0),
+                menu("local-chuanxiangyuan", "d2", "手撕包菜", 6.0),
+                menu("local-chuanxiangyuan", "d3", "米饭", 2.0)
+        ));
+        catalogService.reload();
+
+        Map<String, Object> shop = Map.of(
+                "id", "local-chuanxiangyuan",
+                "name", "川香苑",
+                "cuisine", "川菜",
+                "menuEvidence", "collected",
+                "menuCollected", true,
+                "menu", List.of(
+                        Map.of("dishId", "d4", "name", "辣椒炒肉", "price", 34.0),
+                        Map.of("dishId", "d2", "name", "手撕包菜", "price", 6.0),
+                        Map.of("dishId", "d3", "name", "米饭", "price", 2.0)
+                )
+        );
+        when(amapAgentService.searchRestaurants(
+                any(),
+                any(AgentRequest.class),
+                anyInt()
+        )).thenReturn(Map.of(
+                "count", 1,
+                "shops", List.of(shop)
+        ));
+        AgentRequest request = new AgentRequest();
+        request.setPlace("dinein");
+        request.setCategory("rice");
+        request.setBudgetPerPerson(50.0);
+        request.setPeople(1);
+        request.setOriginLng(115.51);
+        request.setOriginLat(38.88);
+        AgentContext context = toolService.newContext(
+                new LoginUser("u1", "tester"),
+                request
+        );
+
+        toolService.execute(
+                "plan_tables",
+                objectMapper.createObjectNode(),
+                context
+        );
+        Map<String, Object> matchResult = toolService.execute(
+                "match_shops_for_tables",
+                objectMapper.createObjectNode(),
+                context
+        );
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> matches =
+                (List<Map<String, Object>>) matchResult.get("matches");
+        assertEquals(1, matches.size());
+        assertEquals(
+                "local-chuanxiangyuan",
+                matches.get(0).get("shop_id")
+        );
+        assertEquals("collected", matches.get(0).get("menuEvidence"));
+        assertEquals("d4", matches.get(0).get("anchor_dish_id"));
+    }
+
+    @Test
+    void shouldLockTargetShopAndUseItsCollectedMenu() {
+        ShopDbRow local = localChuanxiangyuan();
+        when(catalogDbMapper.findAllShops()).thenReturn(List.of(local));
+        when(catalogDbMapper.findAllMenuItems()).thenReturn(List.of(
+                menu(local.getId(), "d4", "辣椒炒肉", 34.0),
+                menu(local.getId(), "d2", "手撕包菜", 6.0),
+                menu(local.getId(), "d3", "米饭", 2.0)
+        ));
+        catalogService.reload();
+        when(amapAgentService.searchRestaurants(
+                any(),
+                any(AgentRequest.class),
+                anyInt()
+        )).thenReturn(Map.of("count", 0, "shops", List.of()));
+
+        AgentRequest request = new AgentRequest();
+        request.setPlace("dinein");
+        request.setCategory("rice");
+        request.setBudgetPerPerson(50.0);
+        request.setPeople(1);
+        request.setOriginLng(115.51);
+        request.setOriginLat(38.88);
+        request.setTargetShopId(local.getId());
+        AgentContext context = toolService.newContext(
+                new LoginUser("u1", "tester"),
+                request
+        );
+
+        Map<String, Object> candidateResult = toolService.execute(
+                "find_candidate_shops",
+                objectMapper.createObjectNode(),
+                context
+        );
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> candidates =
+                (List<Map<String, Object>>) candidateResult.get("candidates");
+        assertEquals(1, candidates.size());
+        assertEquals(local.getId(), candidates.get(0).get("id"));
+
+        ObjectNode planArgs = objectMapper.createObjectNode();
+        planArgs.put("shop_id", local.getId());
+        Map<String, Object> planResult = toolService.execute(
+                "plan_tables_for_shops",
+                planArgs,
+                context
+        );
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> plans =
+                (List<Map<String, Object>>) planResult.get("plans");
+        assertFalse(plans.isEmpty());
+        assertEquals(local.getId(), plans.get(0).get("shop_id"));
+        assertEquals("collected", plans.get(0).get("menuEvidence"));
+        assertEquals("", plans.get(0).get("caveat"));
+
+        ObjectNode finalizeArgs = objectMapper.createObjectNode();
+        finalizeArgs.put(
+                "plan_id",
+                String.valueOf(plans.get(0).get("plan_id"))
+        );
+        finalizeArgs.put("reason", "用户明确选择川香苑，使用真实菜单配桌");
+        Map<String, Object> finalized = toolService.execute(
+                "finalize",
+                finalizeArgs,
+                context
+        );
+        assertTrue(Boolean.TRUE.equals(finalized.get("ok")),
+                () -> "finalize result: " + finalized);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> finalizedPlan =
+                (Map<String, Object>) finalized.get("plan");
+        assertEquals("collected", finalizedPlan.get("menuEvidence"));
+
+        AgentContext fallbackContext = toolService.newContext(
+                new LoginUser("u1", "tester"),
+                request
+        );
+        Map<String, Object> fallback = toolService.fallback(fallbackContext);
+        assertEquals("collected", fallback.get("menuEvidence"));
+        assertEquals("confirmed", fallback.get("availabilityConfidence"));
+        assertEquals(local.getId(), cast(fallback.get("shop")).get("id"));
+    }
+
+    @Test
+    void shouldUseModelInferredDishIdsForUncollectedShop() {
+        Map<String, Object> shop = Map.ofEntries(
+                Map.entry("id", "amap-B9"),
+                Map.entry("name", "川味餐馆"),
+                Map.entry("cuisine", "川菜"),
+                Map.entry("distanceKm", 0.6),
+                Map.entry("rating", 4.7),
+                Map.entry("avg", 45.0),
+                Map.entry("menuCollected", false),
+                Map.entry("menuEvidence", "uncollected"),
+                Map.entry("menu", List.of())
+        );
+        when(amapAgentService.searchRestaurants(
+                any(),
+                any(AgentRequest.class),
+                anyInt()
+        )).thenReturn(Map.of("count", 1, "shops", List.of(shop)));
+
+        AgentRequest request = new AgentRequest();
+        request.setPlace("dinein");
+        request.setCategory("rice");
+        request.setBudgetPerPerson(50.0);
+        request.setPeople(1);
+        request.setOriginLng(115.51);
+        request.setOriginLat(38.88);
+        AgentContext context = toolService.newContext(
+                new LoginUser("u1", "tester"),
+                request
+        );
+        toolService.execute(
+                "find_candidate_shops",
+                objectMapper.createObjectNode(),
+                context
+        );
+
+        ObjectNode planArgs = objectMapper.createObjectNode();
+        planArgs.put("shop_id", "amap-B9");
+        planArgs.putArray("inferred_dish_ids").add("d1");
+        Map<String, Object> result = toolService.execute(
+                "plan_tables_for_shops",
+                planArgs,
+                context
+        );
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> plans =
+                (List<Map<String, Object>>) result.get("plans");
+        assertFalse(plans.isEmpty());
+        assertEquals("d1", plans.get(0).get("anchor_dish_id"));
+        assertEquals("uncollected", plans.get(0).get("menuEvidence"));
+        assertTrue(String.valueOf(plans.get(0).get("caveat")).contains("到店"));
+    }
+
     private Map<String, Object> externalShop() {
         return Map.of(
                 "id", "amap-B1",
@@ -394,6 +615,33 @@ class AgentToolServiceExternalTest {
                         Map.of("id", "d3", "name", "米饭", "price", 2.0)
                 )
         );
+    }
+
+    private ShopDbRow localChuanxiangyuan() {
+        ShopDbRow local = new ShopDbRow();
+        local.setId("local-chuanxiangyuan");
+        local.setName("川香苑");
+        local.setCity("baoding");
+        local.setPlace("");
+        local.setCampus("");
+        local.setCanteen("");
+        local.setStall("");
+        local.setFloor("");
+        local.setCuisine("川菜");
+        local.setAvg(45.0);
+        local.setScope("");
+        local.setAmapId("B001");
+        local.setConfidence("");
+        local.setSource("菜单整理录入");
+        local.setCollectedAt("");
+        return local;
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> cast(Object value) {
+        return value instanceof Map<?, ?> map
+                ? (Map<String, Object>) map
+                : Map.of();
     }
 
     private DishDbRow dish(
@@ -416,6 +664,21 @@ class AgentToolServiceExternalTest {
         row.setAlgJson("[]");
         row.setDescription("测试菜品");
         row.setHot(80);
+        return row;
+    }
+
+    private ShopMenuDbRow menu(
+            String shopId,
+            String dishId,
+            String name,
+            double price
+    ) {
+        ShopMenuDbRow row = new ShopMenuDbRow();
+        row.setShopId(shopId);
+        row.setDishId(dishId);
+        row.setName(name);
+        row.setPrice(price);
+        row.setCategory("rice");
         return row;
     }
 }

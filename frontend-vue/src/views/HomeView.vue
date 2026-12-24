@@ -37,6 +37,7 @@ const form = reactive({
   originLng: null,
   originLat: null,
   originFormattedAddress: '',
+  targetShopId: '',
   spiceMax: 2
 })
 
@@ -191,6 +192,7 @@ function buildPayload() {
     originLng: form.originLng,
     originLat: form.originLat,
     originFormattedAddress: form.originFormattedAddress.trim(),
+    targetShopId: form.targetShopId,
     category: form.category,
     cravingText: form.cravingText.trim(),
     budgetPerPerson: Number(form.budgetPerPerson),
@@ -206,6 +208,7 @@ function clearLocationSelection(clearAddress = false) {
   form.originLng = null
   form.originLat = null
   form.originFormattedAddress = ''
+  form.targetShopId = ''
   selectedLandmarkId.value = ''
   locationSuggestions.value = []
   locationError.value = ''
@@ -226,6 +229,7 @@ function onLocationInput(event) {
   form.originLng = null
   form.originLat = null
   form.originFormattedAddress = ''
+  form.targetShopId = ''
   selectedLandmarkId.value = ''
   locationSuggestions.value = []
   locationError.value = ''
@@ -308,6 +312,7 @@ function chooseLocation(suggestion) {
   form.originLat = Number(suggestion.lat)
   form.originFormattedAddress =
     suggestion.fullAddress || suggestion.name
+  form.targetShopId = suggestion.localShopId || ''
   selectedLandmarkId.value = ''
   locationSuggestions.value = []
   locationError.value = ''
@@ -349,6 +354,7 @@ async function chooseLandmark(landmark) {
   form.originFormattedAddress = landmark.address
     ? `${landmark.address} · ${landmark.name}`
     : landmark.name
+  form.targetShopId = ''
   selectedLandmarkId.value = landmark.id
   locationSuggestions.value = []
   locationError.value = ''
@@ -686,7 +692,10 @@ function rankMedal(rank) {
               <span class="location-pin">📍</span>
               <span class="location-copy">
                 <strong>{{ suggestion.name }}</strong>
-                <small>{{ suggestion.fullAddress || suggestion.location }}</small>
+                <small>
+                  {{ suggestion.fullAddress || suggestion.location }}
+                  <template v-if="suggestion.menuCollected"> · 已采集真实菜单</template>
+                </small>
               </span>
               <span class="location-coordinate">
                 {{ Number(suggestion.lng).toFixed(4) }},
